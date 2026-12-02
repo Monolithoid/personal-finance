@@ -1,0 +1,16 @@
+# Allowlist: only what the image needs. (Docker patterns are not recursive like .gitignore.)
+*
+!pyproject.toml
+!README.md
+!src/
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/*.csv
+**/*.CSV
+**/*.ofx
+**/*.OFX
+**/*.qfx
+**/*.sqlite*
+**/*.db
+**/.env*

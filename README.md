@@ -10,7 +10,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 
 ## Status
 
-Early: ledger and import. Planned: web site, automatic categorisation with an LLM,
+Early: ledger and import, web site skeleton and deployment image. Planned: site pages, automatic categorisation with an LLM,
 reports, tax-return preparation.
 
 ## Quick start
@@ -30,6 +30,28 @@ personal-finance list --since 2026-01-01
 personal-finance summary --by month
 .venv/bin/pytest
 ```
+
+## Deployment
+
+The site runs from an image built by GitHub Actions and published on GHCR
+(`ghcr.io/<owner>/personal-finance`, tags `latest` and `sha-<commit>`); no data is ever
+baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e.g. Coolify):
+
+| Variable | Meaning |
+|---|---|
+| `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
+| `IMAGE_TAG` | optional, default `latest`; pin `sha-<commit>` to make rollbacks traceable |
+| `PUID` / `PGID` | optional owner of `DATA_DIR` (default 1000:1000) |
+| `FORWARDED_ALLOW_IPS` | optional address(es) of the reverse proxy whose `X-Forwarded-*` headers are trusted (default `127.0.0.1`: none) |
+
+- No host port is published: a reverse proxy (HTTPS) reaches port 8000 of the container.
+  With Coolify, set the domain as `https://<domain>:8000` so it routes to that port.
+- The container is read-only, runs as a non-root user with no capabilities, and does not
+  log requests. `GET /healthz` is the liveness probe (503 if the data folder is not writable).
+- A pull request only checks that the image builds. A push to `main` runs the tests then
+  publishes `latest` and `sha-<commit>`. The first push creates a **private** GHCR package:
+  make it public (it holds code only) or give the deployment tool pull access.
+- Dependencies are not hash-locked: two builds of the same commit may differ.
 
 ## How the import works
 
