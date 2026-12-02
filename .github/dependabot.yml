@@ -6,3 +6,9 @@ updates:
       interval: weekly
     assignees:
       - Monolithoid
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - Monolithoid
