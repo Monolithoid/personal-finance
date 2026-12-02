@@ -1,0 +1,68 @@
+"""SQLite storage. The database lives in the data folder, never in the repository."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+ENV_DATA_DIR = "PERSONAL_FINANCE_DATA"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id        INTEGER PRIMARY KEY,
+    label     TEXT NOT NULL UNIQUE,
+    kind      TEXT NOT NULL CHECK (kind IN ('checking', 'card', 'savings', 'other')),
+    ref       TEXT,                     -- bank reference: private, never logged
+    parent_id INTEGER REFERENCES accounts(id),
+    currency  TEXT NOT NULL DEFAULT 'EUR',
+    UNIQUE (kind, ref)
+);
+CREATE TABLE IF NOT EXISTS transactions (
+    id              INTEGER PRIMARY KEY,
+    account_id      INTEGER NOT NULL REFERENCES accounts(id),
+    date            TEXT NOT NULL,        -- ISO yyyy-mm-dd
+    value_date      TEXT,
+    label           TEXT NOT NULL,
+    amount_cents    INTEGER NOT NULL,     -- debit < 0, exact integer
+    fitid           TEXT,                 -- bank operation id (OFX)
+    category        TEXT,
+    subcategory     TEXT,
+    category_source TEXT CHECK (category_source IN ('banque', 'regle', 'llm', 'manuel')),
+    balance_cents   INTEGER,
+    is_internal     INTEGER NOT NULL DEFAULT 0  -- card settlement etc.: not spending
+);
+CREATE INDEX IF NOT EXISTS tx_lookup ON transactions (account_id, date, amount_cents);
+CREATE UNIQUE INDEX IF NOT EXISTS tx_fitid ON transactions (account_id, fitid) WHERE fitid IS NOT NULL;
+CREATE TABLE IF NOT EXISTS imports (
+    id          INTEGER PRIMARY KEY,
+    format      TEXT NOT NULL,            -- ofx | csv profile name (no file name: may hold an account number)
+    imported_at TEXT NOT NULL DEFAULT (datetime('now')),
+    inserted    INTEGER NOT NULL,
+    merged      INTEGER NOT NULL
+);
+"""
+
+
+def data_dir() -> Path:
+    value = os.environ.get(ENV_DATA_DIR)
+    if not value:
+        raise RuntimeError(f"{ENV_DATA_DIR} is not set: data lives outside the repository")
+    path = Path(value).expanduser().resolve()
+    for parent in (path, *path.parents):
+        if (parent / ".git").exists():
+            raise RuntimeError(f"{ENV_DATA_DIR} must be outside any git repository")
+    return path
+
+
+def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    """Open (and create if needed) the database; default: <data dir>/finance.sqlite."""
+    if path is None:
+        folder = data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "finance.sqlite"
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA)
+    return conn
