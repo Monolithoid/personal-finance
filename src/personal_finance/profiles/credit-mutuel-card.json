@@ -1,0 +1,19 @@
+{
+  "name": "credit-mutuel-card",
+  "description": "Credit Mutuel deferred-debit card CSV export (generic column layout).",
+  "kind": "card",
+  "encoding": "latin-1",
+  "delimiter": ";",
+  "date_format": "%d/%m/%Y",
+  "decimal_separator": ",",
+  "columns": {
+    "date": "Date",
+    "label": "Libellé",
+    "debit": "Débit",
+    "credit": "Crédit",
+    "category": "Catégorie",
+    "subcategory": "Sous-catégorie",
+    "card": "Carte"
+  },
+  "settlement_label_prefixes": []
+}

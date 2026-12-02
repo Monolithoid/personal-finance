@@ -1,0 +1,20 @@
+{
+  "name": "credit-mutuel-account",
+  "description": "Credit Mutuel current account CSV export (generic column layout).",
+  "kind": "checking",
+  "encoding": "latin-1",
+  "delimiter": ";",
+  "date_format": "%d/%m/%Y",
+  "decimal_separator": ",",
+  "columns": {
+    "date": "Date",
+    "value_date": "Date de valeur",
+    "label": "Libellé",
+    "debit": "Débit",
+    "credit": "Crédit",
+    "category": "Catégorie",
+    "subcategory": "Sous-catégorie",
+    "balance": "Solde"
+  },
+  "settlement_label_prefixes": ["RELEVE CARTE"]
+}
