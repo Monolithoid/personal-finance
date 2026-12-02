@@ -15,7 +15,7 @@ services:
       PERSONAL_FINANCE_DATA: /data
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
-      - ${DATA_DIR:?DATA_DIR must be set}:/data
+      - ${DATA_DIR}:/data
     # No published host port: the reverse proxy reaches the container on the internal network.
     expose:
       - "8000"
