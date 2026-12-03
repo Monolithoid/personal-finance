@@ -94,7 +94,8 @@ The list shows the current category ("Moi") beside the guess. Agreements are onl
 disagreements are in red and never ticked in advance. An existing category is judged by the
 LLM alone, which is not shown it. Where there is none, rules learnt from the other
 operations come first (a choice made by hand outweighs the bank's), then an OpenAI model
-for the labels the rules do not know (at most 120 distinct labels per run). Nothing changes
+for the labels the rules do not know (at most 120 distinct labels per run). The LLM is not bound by your categories: it may suggest a clearer one (marked as new).
+`evaluate` asks it to keep to the existing names, the only ones it can be scored on. Nothing changes
 until you accept ("Corriger" takes the proposal of one line as your category); setting a
 category by hand closes its proposal.
 
