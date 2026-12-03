@@ -33,7 +33,8 @@ DEFAULT_REMINDER_DAYS = 35
 MAX_NAME = categorize.MAX_NAME  # characters of a category or subcategory
 SURE = 0.8  # proposals at least this sure come already ticked
 _running = threading.Lock()
-FILTER_KEYS = ("account", "category", "since", "until", "q", "page")
+FILTER_KEYS = ("account", "category", "since", "until", "q", "opinion", "page")
+DECISIONS = {"accept": "validées", "reject": "rejetées"}
 TransactionId = PathParam(ge=1, le=2**62)
 
 router = APIRouter()
@@ -125,33 +126,83 @@ def _options(values: list[str], selected: str, empty: str, names: dict[str, str]
     return "".join(out)
 
 
-def _row(t: dict, palette: Palette, back: str) -> str:
-    if t["category"]:
-        text = " / ".join(filter(None, (t["category"], t["subcategory"])))
-        name = f'{palette.dot(t["category"])}{escape(text)}'
-    else:
-        name = "Catégoriser"
+def _pill(category: str | None, subcategory: str | None, palette: Palette) -> str:
+    text = " / ".join(filter(None, (category, subcategory)))
+    return f"{palette.dot(category)}{escape(text)}"
+
+
+def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
+    """For one operation: the tick box, the opinion and the "Corriger" button."""
+    if p is None:
+        return "", "–", ""
+    new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
+    origin = "règle" if p["source"] == "regle" else "LLM"
+    verdict = " <small>différent</small>" if p["differs"] else ""
+    text = (
+        f'<span class="pill">{_pill(p["category"], p["subcategory"], palette)}</span>{new}{verdict}'
+        f'<br><small>{origin}, {round(p["confidence"] * 100)} %</small>'
+    )
+    if not p["waiting"]:
+        return '<span aria-label="accord">✓</span>', text, ""
+    # replacing a real category is never ticked in advance
+    checked = " checked" if p["confidence"] >= SURE and not p["differs"] else ""
+    box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
+    return box, text, f'<button name="one" value="{p["id"]}">Corriger</button>'
+
+
+def _row(t: dict, p: dict | None, palette: Palette, back: str) -> str:
+    mine = _pill(t["category"], t["subcategory"], palette) if t["category"] else "Catégoriser"
     link = f'/transactions/{t["id"]}?{urlencode({"back": back})}'
-    category = f'<a class="pill" href="{escape(link)}">{name}</a>'
+    box, opinion, fix = _opinion(p, palette)
     internal = " <small>(interne, hors dépenses)</small>" if t["is_internal"] else ""
     tone = "internal" if t["is_internal"] else "pos" if t["amount_cents"] > 0 else "neg"
+    mark = ' class="differs"' if p and p["differs"] else ""
     return (
-        f'<tr><td class="nowrap">{escape(day(t["date"]))}</td><td>{escape(t["account"])}</td>'
-        f'<td>{escape(t["label"])}{internal}</td><td>{category}</td>'
-        f'<td class="amount {tone}">{euros(t["amount_cents"], plus=True)}</td></tr>'
+        f'<tr{mark}><td>{box}</td><td class="nowrap">{escape(day(t["date"]))}</td><td>{escape(t["account"])}</td>'
+        f'<td>{escape(t["label"])}{internal}</td><td><a class="pill" href="{escape(link)}">{mine}</a></td>'
+        f'<td>{opinion}</td><td class="amount {tone}">{euros(t["amount_cents"], plus=True)}</td><td>{fix}</td></tr>'
     )
 
 
-@router.get("/transactions", response_class=HTMLResponse)
-def transactions(
-    account: str = "", category: str = "", since: str = "", until: str = "", q: str = "", number_: str = Query("", alias="page")
-) -> str:
+def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, again: bool, open_: bool) -> str:
+    if not choices:
+        return ""
+    boxes = "".join(
+        f'<label class="check"><input type="checkbox" name="categories" value="{escape(name)}"'
+        f'{" checked" if (default if selected is None else name in selected) else ""}> '
+        f'{escape("sans catégorie" if name == service.NO_CATEGORY else name)} <small>({n})</small></label>'
+        for name, n, default in choices
+    )
+    setup = (
+        f'<p class="muted">Le modèle {escape(llm.model())} juge sans voir votre catégorie : seuls le libellé '
+        "(sans références) et le montant lui sont envoyés. Sans catégorie, les règles apprises passent d’abord.</p>"
+        if llm.configured()
+        else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
+    )
+    return (
+        f'<details class="panel"{" open" if open_ else ""}><summary>Demander l’avis du LLM</summary>'
+        f'<form class="run" method="post" action="/proposals/run">{setup}<fieldset><legend>Catégories à vérifier</legend>'
+        f'<div class="choices">{boxes}</div></fieldset>'
+        f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
+        "Revoir aussi les opérations déjà examinées (confirmées ou rejetées)</label>"
+        '<p><button class="primary">Proposer des catégories</button></p></form></details>'
+    )
+
+
+def _list_page(
+    query: dict[str, str], *, notice: str = "", status: int = 200,
+    selected: set[str] | None = None, again: bool = False, run_open: bool = False,
+) -> HTMLResponse:
+    """The operations, filtered by `query`, with what the LLM or the rules think of them."""
+    account, category, q = query.get("account", ""), query.get("category", ""), query.get("q", "")
+    opinion, number_ = query.get("opinion", ""), query.get("page", "")
     filters = {
         "account": account or None,
         "category": category or None,
-        "since": _day(since),
-        "until": _day(until),
+        "since": _day(query.get("since", "")),
+        "until": _day(query.get("until", "")),
         "text": q.strip() or None,
+        "waiting": opinion == "waiting",
     }
     with closing(connect()) as conn:
         labels = [a["label"] for a in service.list_accounts(conn)]
@@ -163,28 +214,39 @@ def transactions(
         rows = service.list_transactions(
             conn, **filters, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE
         )
+        opinions = {p["id"]: p for p in categorize.compared(conn, PAGE_SIZE, [t["id"] for t in rows])}
+        waiting = categorize.count_pending(conn)
+        choices = categorize.checkable(conn)
     form = (
         '<form class="panel filters" method="get" action="/transactions">'
         f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
         f'<label>Catégorie <select name="category">{_options([service.NO_CATEGORY, *categories], category, "toutes", {service.NO_CATEGORY: "sans catégorie"})}</select></label>'
+        f'<label>Avis <select name="opinion">{_options(["waiting"], opinion, "tous", {"waiting": f"à décider ({waiting})"})}</select></label>'
         f'<label>Du <input type="date" name="since" value="{escape(filters["since"] or "")}"></label>'
         f'<label>Au <input type="date" name="until" value="{escape(filters["until"] or "")}"></label>'
         f'<label>Libellé contient <input type="search" name="q" value="{escape(q)}"></label>'
         '<button class="primary">Filtrer</button></form>'
     )
-    query = {"account": account, "category": category, "since": since, "until": until, "q": q}
-    query = {k: v for k, v in query.items() if v}
-    here = urlencode({**query, "page": number})
-    lines = "".join(_row(t, palette, here) for t in rows)
-    table = (
-        '<div class="panel scroll"><table><thead><tr><th>Date</th><th>Compte</th><th>Libellé</th>'
-        f'<th>Catégorie</th><th class="amount">Montant</th></tr></thead><tbody>{lines}</tbody></table></div>'
-        if lines
-        else "<p>Aucune opération ne correspond.</p>"
-    )
+    kept = {k: query[k] for k in FILTER_KEYS if k != "page" and query.get(k)}
+    here = urlencode({**kept, "page": number})
+    lines = "".join(_row(t, opinions.get(t["id"]), palette, here) for t in rows)
+    table = "<p>Aucune opération ne correspond.</p>"
+    if lines:
+        table = (
+            '<div class="panel scroll"><table><thead><tr><th></th><th>Date</th><th>Compte</th><th>Libellé</th>'
+            f'<th>Moi</th><th>LLM ou règle</th><th class="amount">Montant</th><th></th></tr></thead><tbody>{lines}</tbody></table></div>'
+        )
+    if any(p["waiting"] for p in opinions.values()):
+        table = (
+            '<form method="post" action="/proposals" class="decide">'
+            # first button of the form: what the Enter key presses, so it must change nothing
+            f'<button name="action" value="show" hidden></button><input type="hidden" name="back" value="{escape(here)}">{table}'
+            '<p><button class="primary" name="action" value="accept">Remplacer la sélection par la proposition</button> '
+            '<button name="action" value="reject">Garder ma catégorie</button></p></form>'
+        )
 
     def link(n: int, text: str) -> str:
-        return f'<a href="/transactions?{escape(urlencode({**query, "page": n}))}">{text}</a>'
+        return f'<a href="/transactions?{escape(urlencode({**kept, "page": n}))}">{text}</a>'
 
     nav = []
     if number > 1:
@@ -192,8 +254,23 @@ def transactions(
     if number < pages:
         nav.append(link(number + 1, "Plus anciennes"))
     pager = f'<p class="pager"><span>{total} opérations, page {number} sur {pages}</span><span>{" · ".join(nav)}</span></p>'
+    run = _run_form(choices, selected, again, run_open)
     script = '<script src="/static/filters.js" defer></script>'
-    return page("Opérations", f"{form}{table}{pager}{script}", "/transactions")
+    body = f"{notice}{run}{form}{table}{pager}{script}"
+    return HTMLResponse(page("Opérations", body, "/transactions"), status_code=status)
+
+
+@router.get("/transactions", response_class=HTMLResponse)
+def transactions(
+    account: str = "", category: str = "", since: str = "", until: str = "", q: str = "", opinion: str = "",
+    number_: str = Query("", alias="page"), did: str = "", done: str = "",
+) -> HTMLResponse:
+    notice = ""
+    if did in DECISIONS and done.isdecimal() and len(done) < 10:
+        notice = f'<p class="notice" role="status">{int(done)} propositions {DECISIONS[did]}.</p>'
+    query = {"account": account, "category": category, "since": since, "until": until, "q": q,
+             "opinion": opinion, "page": number_}
+    return _list_page(query, notice=notice)
 
 
 def _category_page(transaction_id: int, back: str, error: str = "", status: int = 200) -> HTMLResponse:
@@ -254,130 +331,63 @@ def save_category(
     return RedirectResponse(f"/transactions?{back}", status_code=303)
 
 
-def _pill(category: str | None, subcategory: str | None, palette: Palette) -> str:
-    if not category:
-        return "–"
-    text = " / ".join(filter(None, (category, subcategory)))
-    return f'<span class="pill">{palette.dot(category)}{escape(text)}</span>'
-
-
-def _proposal_row(p: dict, palette: Palette) -> str:
-    new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
-    origin = "règle" if p["source"] == "regle" else "LLM"
-    if p["waiting"]:
-        # replacing a real category is never ticked in advance
-        checked = " checked" if p["confidence"] >= SURE and not p["differs"] else ""
-        box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
-    else:
-        box = '<span aria-label="accord">✓</span>'
-    mark = ' class="differs"' if p["differs"] else ""
-    verdict = " <small>différent</small>" if p["differs"] else ""
-    return (
-        f'<tr{mark}><td>{box}</td>'
-        f'<td class="nowrap">{escape(day(p["date"]))}</td><td>{escape(p["label"])}</td>'
-        f'<td>{_pill(p["current"], p["current_subcategory"], palette)}</td>'
-        f'<td>{_pill(p["category"], p["subcategory"], palette)}{new}{verdict}'
-        f'<br><small>{origin}, {round(p["confidence"] * 100)} %</small></td>'
-        f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td>'
-        f'<td><a href="/transactions/{p["id"]}">Corriger</a></td></tr>'
-    )
-
-
-def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, again: bool) -> str:
-    if not choices:
-        return "<p>Aucune opération à examiner.</p>"
-    boxes = "".join(
-        f'<label class="check"><input type="checkbox" name="categories" value="{escape(name)}"'
-        f'{" checked" if (default if selected is None else name in selected) else ""}> '
-        f'{escape("sans catégorie" if name == service.NO_CATEGORY else name)} <small>({n})</small></label>'
-        for name, n, default in choices
-    )
-    return (
-        '<form class="panel run" method="post" action="/proposals/run"><fieldset><legend>Catégories à vérifier</legend>'
-        f'<div class="choices">{boxes}</div></fieldset>'
-        f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
-        "Revoir aussi les opérations déjà examinées (confirmées ou rejetées)</label>"
-        '<p><button class="primary">Proposer des catégories</button></p></form>'
-    )
-
-
-def _proposals_page(
-    notice: str = "", status: int = 200, selected: set[str] | None = None, again: bool = False, number: int = 1
-) -> HTMLResponse:
-    with closing(connect()) as conn:
-        waiting, total = categorize.count_pending(conn), categorize.count_compared(conn)
-        pages = max(1, -(-total // PAGE_SIZE))
-        number = min(max(number, 1), pages)
-        rows = categorize.compared(conn, PAGE_SIZE, (number - 1) * PAGE_SIZE)
-        choices = categorize.checkable(conn)
-        palette = Palette(*service.category_ranking(conn))
-    setup = (
-        f'<p class="muted">Les règles apprises de vos opérations passent d’abord, puis le modèle {escape(llm.model())} : '
-        "seuls le libellé (sans références) et le montant lui sont envoyés.</p>"
-        if llm.configured()
-        else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
-    )
-    run = _run_form(choices, selected, again)
-    table = "<p>Rien à comparer pour l’instant.</p>"
-    if rows:
-        links = [f'<a href="/proposals?page={n}">{t}</a>' for n, t in ((number - 1, "Précédentes"), (number + 1, "Suivantes")) if 1 <= n <= pages]
-        table = (
-            f'<p>{waiting} propositions à décider, {total - waiting} accords. Les lignes en rouge sont celles où l’avis '
-            f'diffère de votre catégorie ; elles ne sont jamais cochées d’avance.</p>'
-            '<form method="post" action="/proposals" class="decide"><div class="panel scroll"><table><thead><tr><th></th>'
-            '<th>Date</th><th>Libellé</th><th>Moi</th><th>LLM ou règle</th><th class="amount">Montant</th><th></th></tr></thead>'
-            f'<tbody>{"".join(_proposal_row(p, palette) for p in rows)}</tbody></table></div>'
-            '<p><button class="primary" name="action" value="accept">Remplacer par la proposition</button> '
-            '<button name="action" value="reject">Garder ma catégorie</button></p></form>'
-            f'<p class="pager"><span>page {number} sur {pages}</span><span>{" · ".join(links)}</span></p>'
-        )
-    return HTMLResponse(page("À valider", f"{notice}{setup}{run}{table}", "/proposals"), status_code=status)
-
-
-@router.get("/proposals", response_class=HTMLResponse)
-def proposals(number: int = Query(1, alias="page", ge=1, le=10**6)) -> HTMLResponse:
-    return _proposals_page(number=number)
+@router.get("/proposals")
+def proposals() -> Response:
+    """The review page of earlier versions: opinions now show in the operations list."""
+    return RedirectResponse("/transactions?opinion=waiting", status_code=303)
 
 
 @router.post("/proposals/run", response_class=HTMLResponse)
 def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HTMLResponse:
     selected = set(categories)
+
+    def show(kind: str, text: str, status: int = 200, query: dict[str, str] | None = None) -> HTMLResponse:
+        role = "status" if kind == "notice" else "alert"
+        return _list_page(query or {}, notice=f'<p class="{kind}" role="{role}">{text}</p>', status=status,
+                          selected=selected, again=bool(again), run_open=True)
+
     if not selected:
-        return _proposals_page('<p class="alert" role="alert">Choisissez au moins une catégorie à vérifier.</p>', 400, selected)
+        return show("alert", "Choisissez au moins une catégorie à vérifier.", 400)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
-        return _proposals_page('<p class="alert" role="alert">Une demande est déjà en cours.</p>', 409)
+        return show("alert", "Une demande est déjà en cours.", 409)
     try:
         with closing(connect()) as conn:
             try:
                 client = llm.OpenAI() if llm.configured() else None
                 counts = categorize.propose(conn, client, categories=selected, again=bool(again))
             except llm.LLMError:
-                return _proposals_page(
-                    '<p class="alert refused" role="alert">Le fournisseur LLM n’a pas donné de réponse utilisable '
-                    "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.</p>", 502, selected
-                )
+                return show("alert refused", "Le fournisseur LLM n’a pas donné de réponse utilisable "
+                            "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.", 502)
     finally:
         _running.release()
-    if counts["targets"]:
-        text = (
-            f'{counts["targets"]} opérations examinées. Nouvelles propositions : {counts["regle"]} par les règles, '
-            f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
-            "(relancez pour continuer)."
-        )
-    else:
-        text = "Rien de nouveau à examiner dans cette sélection. Cochez « Revoir aussi » pour recommencer."
-    return _proposals_page(f'<p class="notice" role="status">{text}</p>', selected=selected)
+    if not counts["targets"]:
+        return show("notice", "Rien de nouveau à examiner dans cette sélection. Cochez « Revoir aussi » pour recommencer.")
+    found = counts["regle"] + counts["llm"]
+    return show(
+        "notice",
+        f'{counts["targets"]} opérations examinées. Nouvelles propositions : {counts["regle"]} par les règles, '
+        f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
+        "(relancez pour continuer).",
+        query={"opinion": "waiting"} if found else None,
+    )
 
 
 @router.post("/proposals")
-def decide(action: str = Form(""), ids: list[int] = Form([])) -> Response:
-    if action not in ("accept", "reject"):
-        return _proposals_page(status=400)
+def decide(
+    action: str = Form(""), ids: list[int] = Form([]), one: str = Form(""), back: str = Form("")
+) -> Response:
+    back = _back(back)
+    if one.isdecimal() and len(one) < 19:  # "Corriger" on a line: that proposal only
+        action, ids = "accept", [int(one)]
+    if action == "show":
+        return RedirectResponse(f"/transactions?{back}", status_code=303)
+    if action not in DECISIONS:
+        return _list_page(dict(parse_qsl(back)), status=400)
     chosen = [i for i in ids[:PAGE_SIZE] if 0 < i < 2**62]
     with closing(connect()) as conn:
         done = (categorize.accept if action == "accept" else categorize.reject)(conn, chosen)
-    word = "validées" if action == "accept" else "rejetées"
-    return _proposals_page(f'<p class="notice" role="status">{done} propositions {word}.</p>')
+    result = urlencode({"did": action, "done": done})
+    return RedirectResponse(f"/transactions?{back}&{result}", status_code=303)
 
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:

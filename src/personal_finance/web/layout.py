@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-LINKS = (("/", "Comptes"), ("/transactions", "Opérations"), ("/proposals", "À valider"), ("/import", "Import"))
+LINKS = (("/", "Comptes"), ("/transactions", "Opérations"), ("/import", "Import"))
 STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</div>"
 
 

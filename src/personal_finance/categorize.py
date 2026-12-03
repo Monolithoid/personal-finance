@@ -260,20 +260,17 @@ def count_pending(conn: sqlite3.Connection) -> int:
     return conn.execute(f"SELECT COUNT(*) {_PENDING}").fetchone()[0]
 
 
-def count_compared(conn: sqlite3.Connection) -> int:
-    return conn.execute(f"SELECT COUNT(*) {_COMPARED}").fetchone()[0]
-
-
-def compared(conn: sqlite3.Connection, limit: int = 50, offset: int = 0) -> list[dict]:
+def compared(conn: sqlite3.Connection, limit: int = 50, ids: list[int] | None = None) -> list[dict]:
     """The current category beside the guess: proposals waiting for the owner first (the
-    surest first), then confirmations. `waiting` tells them apart, `differs` marks a
+    surest first), then confirmations; only those of `ids` when given. `waiting` tells them apart, `differs` marks a
     disagreement with a real category, `new` an unused one."""
+    only = "" if ids is None else f" AND t.id IN ({','.join('?' * len(ids))})"
     sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category AS current,
                      t.subcategory AS current_subcategory, p.category, p.subcategory, p.source, p.confidence,
                      p.rejected = {PENDING} AS waiting,
                      NOT EXISTS (SELECT 1 FROM transactions k WHERE k.category = p.category) AS new
-              {_COMPARED} ORDER BY waiting DESC, p.confidence DESC, t.date DESC, t.id DESC LIMIT ? OFFSET ?"""
-    rows = [dict(r) for r in conn.execute(sql, (limit, offset))]
+              {_COMPARED}{only} ORDER BY waiting DESC, p.confidence DESC, t.date DESC, t.id DESC LIMIT ?"""
+    rows = [dict(r) for r in conn.execute(sql, [*(ids or []), limit])]
     for r in rows:
         r["differs"] = bool(r["waiting"] and r["current"] is not None and not is_placeholder(r["current"]))
     return rows
@@ -295,7 +292,9 @@ def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
                WHERE id = ? AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
             (number, number),
         ).rowcount
-        conn.execute("DELETE FROM proposals WHERE transaction_id = ? AND rejected = 0", (number,))
+        conn.execute(  # the line stays, now shown as an agreement
+            "UPDATE proposals SET rejected = ? WHERE transaction_id = ? AND rejected = ?", (CONFIRMED, number, PENDING)
+        )
     conn.commit()
     return done
 

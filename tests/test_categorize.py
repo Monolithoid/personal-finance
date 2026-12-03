@@ -257,10 +257,10 @@ def test_comparison_marks_disagreements_in_red(client, ledger):
     rows = {r["label"]: r for r in categorize.compared(ledger)}
     assert rows["GARAGE INVENTE"]["differs"] and not rows["CINEMA INVENTE"]["differs"]
     assert not rows["LIBRAIRIE INVENTEE REF AB123456"]["differs"]  # nothing to disagree with
-    page = client.get("/proposals").text
+    page = client.get("/transactions").text
     assert page.count('<tr class="differs">') == 1 and "CINEMA INVENTE" in page and ">Moi</th>" in page
     assert f'value="{wrong}" aria-label="Choisir">' in page  # not ticked in advance
-    assert client.get("/proposals", params={"page": 99}).status_code == 200
+    assert client.get("/transactions", params={"page": 99, "opinion": "waiting"}).status_code == 200
 
 
 def test_another_subcategory_is_not_a_disagreement(ledger):
@@ -290,3 +290,41 @@ def test_accepted_proposals_are_not_used_as_truth(ledger):
         add(ledger, f"ACHAT {i}", "Loisirs", "llm")
     with pytest.raises(ValueError):
         categorize.evaluate(ledger)  # only one operation comes from the bank
+
+
+def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
+    first = add(ledger, "GARAGE INVENTE", "Divers")
+    second = add(ledger, "CINEMA INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    assert f'<button name="one" value="{first}">Corriger</button>' in client.get("/transactions").text
+    # the browser sends the ticked boxes too: they must be left alone
+    r = client.post("/proposals", data={"one": str(first), "ids": [str(second)]})
+    assert "1 propositions validées" in r.text
+    assert service.get_transaction(ledger, first)["category"] == "Loisirs"
+    assert service.get_transaction(ledger, second)["category"] == "Divers"
+    row = {x["id"]: x for x in categorize.compared(ledger)}[first]
+    assert row["current"] == row["category"] == "Loisirs" and not row["waiting"]
+    assert f'value="{first}">Corriger' not in r.text
+
+
+def test_enter_key_changes_nothing(client, ledger):
+    number = add(ledger, "GARAGE INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    assert client.post("/proposals", data={"action": "show", "ids": [str(number)]}).status_code == 200
+    assert service.get_transaction(ledger, number)["category"] == "Divers"
+
+
+def test_one_single_view(client, ledger):
+    number = add(ledger, "GARAGE INVENTE", "Divers")
+    add(ledger, "AUTRE INVENTE", "Courses")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    page = client.get("/transactions").text
+    assert "À valider" not in page and ">Moi</th>" in page and "Demander l’avis du LLM" in page
+    only = client.get("/transactions", params={"opinion": "waiting"}).text
+    assert "GARAGE INVENTE" in only and "AUTRE INVENTE" not in only and "à décider (1)" in only
+    old = client.get("/proposals", follow_redirects=False)
+    assert old.headers["location"] == "/transactions?opinion=waiting"
+    r = client.post("/proposals", data={"one": str(number), "back": "q=GARAGE&page=1&next=//evil"}, follow_redirects=False)
+    assert r.headers["location"] == "/transactions?q=GARAGE&page=1&did=accept&done=1"
+    assert "1 propositions validées" in client.get(r.headers["location"]).text
+    assert "<b>" not in client.get("/transactions", params={"did": "<b>", "done": "<b>"}).text
