@@ -217,15 +217,16 @@ def test_recheck_a_chosen_category(ledger):
     mine = add(ledger, "AUTRE INVENTE", "Divers", "manuel")
     fake = Fake("Loisirs")
     counts = categorize.propose(ledger, fake, categories={"Loisirs", "Divers"})
-    assert (counts["targets"], counts["llm"], counts["confirmed"]) == (2, 1, 1)
+    assert (counts["targets"], counts["llm"], counts["confirmed"]) == (3, 2, 1)
     sent = json.loads(fake.prompts[0])
     assert not any("CINEMA" in e["label"] or "GARAGE" in e["label"] for e in sent["examples"])  # no answer leaked
-    assert [p["id"] for p in categorize.pending(ledger)] == [wrong]
-    assert categorize.pending(ledger)[0]["current"] == "Divers"
+    assert {p["id"] for p in categorize.pending(ledger)} == {wrong, mine}  # choices made by hand too
+    assert all(p["current"] == "Divers" and p["differs"] for p in categorize.pending(ledger))
     assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"})["targets"] == 0
     categorize.reject(ledger, [wrong])
-    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"}, again=True)["targets"] == 2
-    assert categorize.accept(ledger, [wrong, agrees, mine]) == 1
+    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"}, again=True)["targets"] == 2  # the pending one is not asked twice
+    assert categorize.accept(ledger, [wrong, agrees, mine]) == 2
+    assert service.get_transaction(ledger, mine)["category_source"] == "llm"
     assert service.get_transaction(ledger, wrong)["category"] == "Loisirs"
 
 
@@ -273,3 +274,19 @@ def test_another_subcategory_is_not_a_disagreement(ledger):
             return answer
 
     assert categorize.propose(ledger, Sub("Loisirs"), categories={"Loisirs"})["confirmed"] == 1
+
+
+def test_a_choice_by_hand_closes_proposals(ledger):
+    categorize.propose(ledger, Fake("Loisirs"))
+    a = categorize.pending(ledger)[0]["id"]
+    service.set_category(ledger, a, "A la main")
+    assert a not in [r["id"] for r in categorize.compared(ledger)]
+    assert categorize.accept(ledger, [a]) == 0
+    assert categorize.propose(ledger, Fake("Loisirs"), categories={"A la main"})["llm"] == 1  # asked on demand
+
+
+def test_accepted_proposals_are_not_used_as_truth(ledger):
+    for i in range(10):
+        add(ledger, f"ACHAT {i}", "Loisirs", "llm")
+    with pytest.raises(ValueError):
+        categorize.evaluate(ledger)  # only one operation comes from the bank

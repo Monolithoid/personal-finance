@@ -180,10 +180,10 @@ def _store(conn: sqlite3.Connection, ops: list[dict], guess: Guess) -> int:
 
 def checkable(conn: sqlite3.Connection) -> list[tuple[str, int, bool]]:
     """What can be submitted to a check: (category or NO_CATEGORY, operations, selected by
-    default). Choices made by hand and internal transfers are never checked again."""
+    default). Choices made by hand are included, internal transfers are not."""
     rows = conn.execute(
         """SELECT COALESCE(category, ?) AS name, COUNT(*) AS n FROM transactions
-           WHERE is_internal = 0 AND category_source IS NOT 'manuel' GROUP BY name ORDER BY name""",
+           WHERE is_internal = 0 GROUP BY name ORDER BY name""",
         (NO_CATEGORY,),
     )
     result = [(r["name"], r["n"], r["name"] == NO_CATEGORY or is_placeholder(r["name"])) for r in rows]
@@ -208,7 +208,7 @@ def propose(
         categories = {name for name, _, selected in checkable(conn) if selected}
     targets = [
         t
-        for t in _operations(conn, "t.category_source IS NOT 'manuel'")
+        for t in _operations(conn, "1 = 1")
         if (t["category"] if t["category"] is not None else NO_CATEGORY) in categories
     ]
     if again:  # forget earlier refusals and confirmations of the selection
@@ -252,7 +252,7 @@ def propose(
 
 
 _COMPARED = f"""FROM proposals p JOIN transactions t ON t.id = p.transaction_id
-               WHERE p.rejected != {REJECTED} AND t.category_source IS NOT 'manuel'"""
+               WHERE p.rejected != {REJECTED} AND t.is_internal = 0"""
 _PENDING = f"{_COMPARED} AND p.rejected = {PENDING}"
 
 
@@ -285,14 +285,14 @@ def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
 
 
 def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
-    """Apply the accepted proposals; never over a choice made by hand."""
+    """Apply the proposals the owner accepted, including over an earlier choice. The
+    operation keeps the origin of its new category ('regle' or 'llm')."""
     done = 0
     for number in ids:
         done += conn.execute(
             """UPDATE transactions SET (category, subcategory, category_source) =
                  (SELECT category, subcategory, source FROM proposals WHERE transaction_id = ?)
-               WHERE id = ? AND category_source IS NOT 'manuel'
-                 AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
+               WHERE id = ? AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
             (number, number),
         ).rowcount
         conn.execute("DELETE FROM proposals WHERE transaction_id = ? AND rejected = 0", (number,))
@@ -318,9 +318,10 @@ class Score:
 
 
 def evaluate(conn: sqlite3.Connection, llm=None, *, sample: int = 200, seed: int = 0) -> list[Score]:
-    """Measure on operations already categorised: hide a random sample, learn from the
-    rest, compare the category (not the subcategory) found with the known one."""
-    known = labelled(conn)
+    """Measure on operations categorised by the bank or by hand (accepted proposals would
+    flatter their author): hide a random sample, learn from the rest, compare the category
+    (not the subcategory) found with the known one."""
+    known = [t for t in labelled(conn) if t["category_source"] not in ("llm", "regle")]
     if len(known) < 2:
         raise ValueError("not enough categorised operations to evaluate")
     random.Random(seed).shuffle(known)
