@@ -14,7 +14,8 @@ def _nav(current: str) -> str:
         f'<a href="{path}"{mark if path == current else ""}>{name}</a>' for path, name in LINKS
     )
     return (
-        f'<header><strong>personal-finance</strong><nav>{links}</nav>'
+        '<header><a class="brand" href="/"><img src="/static/favicon.svg" alt="personal-finance" width="44" height="44"></a>'
+        f'<nav>{links}</nav>'
         '<form method="post" action="/auth/logout"><button>Se déconnecter</button></form></header>'
     )
 
