@@ -72,7 +72,8 @@ The site is in French (code and documentation stay in English).
 - **Comptes**: one card per account (last balance found in an export; for a card, the total
   of its latest month), spending of the last six months and of the latest one by category.
   Spending means every debit except internal transfers; moves to savings count if present.
-- **Opérations**: filter by account (its cards included), category (or none), dates or label.
+- **Opérations**: filter by account (its cards included), category (or none), dates or label;
+  a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
   operation with the same label; a later import never overwrites it.
 - **Import**: send an OFX file, or a CSV file with its layout and account name (5 MB at
