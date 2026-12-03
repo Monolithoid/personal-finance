@@ -20,6 +20,26 @@ from .readers.ofx import read_ofx
 NO_CATEGORY = "(none)"  # stands for "not categorised" in filters and totals
 
 
+MAX_PROFILE = 2000
+
+
+def get_profile(conn: sqlite3.Connection) -> str:
+    """What the owner says about their life, to help file operations."""
+    row = conn.execute("SELECT value FROM settings WHERE name = 'profile'").fetchone()
+    return row[0] if row else ""
+
+
+def set_profile(conn: sqlite3.Connection, text: str) -> None:
+    text = "\n".join(text.splitlines()).strip()
+    if len(text) > MAX_PROFILE or any(not (c.isprintable() or c in "\n\t") for c in text):
+        raise ValueError(f"the profile must be at most {MAX_PROFILE} printable characters")
+    conn.execute(
+        "INSERT INTO settings (name, value) VALUES ('profile', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        (text,),
+    )
+    conn.commit()
+
+
 def import_file(
     conn: sqlite3.Connection,
     path: Path | str,

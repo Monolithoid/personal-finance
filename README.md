@@ -100,7 +100,10 @@ for the labels the rules do not know (at most 120 distinct labels per run). The 
 until you accept ("Corriger" takes the proposal of one line as your category); setting a
 category by hand closes its proposal.
 
-What is sent: the label, with anything looking like an IBAN, card, reference number or
+The owner can describe their life (children, car, usual shops…) on the **Mon profil**
+page; it is kept in the private database and sent with every request.
+
+What is sent: your profile (IBANs, cards and e-mails masked, the rest as written), the label, with anything looking like an IBAN, card, reference number or
 e-mail address masked (names written in a label are **not** masked), the amount, the list
 of your categories and some already categorised labels. No account, date or bank reference.
 Requests ask the provider not to store the response.
