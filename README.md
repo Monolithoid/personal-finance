@@ -10,7 +10,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 
 ## Status
 
-Early: ledger and import, web site skeleton and deployment image. Planned: site pages, automatic categorisation with an LLM,
+Early: ledger and import, Google sign-in for a single owner, deployment image. Planned: site pages, automatic categorisation with an LLM,
 reports, tax-return preparation.
 
 ## Quick start
@@ -40,6 +40,8 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 | Variable | Meaning |
 |---|---|
 | `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
+| `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
+| `ALLOWED_EMAIL` | the only Google account (Gmail or Workspace) allowed in. If it or the client ID is missing, nobody gets in |
 | `IMAGE_TAG` | optional, default `latest`; pin `sha-<commit>` to make rollbacks traceable |
 | `PUID` / `PGID` | optional owner of `DATA_DIR` (default 1000:1000) |
 | `FORWARDED_ALLOW_IPS` | optional address(es) of the reverse proxy whose `X-Forwarded-*` headers are trusted (default `127.0.0.1`: none) |
@@ -52,6 +54,13 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
   publishes `latest` and `sha-<commit>`. The first push creates a **private** GHCR package:
   make it public (it holds code only) or give the deployment tool pull access.
 - Dependencies are not hash-locked: two builds of the same commit may differ.
+
+## Sign-in
+
+Every page requires a session except the sign-in page, its static files and `/healthz`.
+The session lasts 7 days, in a signed `HttpOnly` cookie; the signing key is created in the
+data folder (`session.key`). Signing out forgets the cookie in that browser; delete
+`session.key` to close every session everywhere. HTTPS is required.
 
 ## How the import works
 

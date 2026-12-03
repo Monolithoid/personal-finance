@@ -2,6 +2,8 @@
 # published on GHCR, Coolify builds nothing. Set these variables in Coolify (never here):
 #   DATA_DIR            host folder with the private data, mounted on /data. It must exist,
 #                       be owned by PUID:PGID and not be readable by others (chmod 700)
+#   GOOGLE_CLIENT_ID    OAuth client ID of the site (public value, no client secret is used)
+#   ALLOWED_EMAIL       the only Google account that may sign in. Without both, nobody gets in
 #   IMAGE_TAG           optional, default latest (pin sha-<commit> to make rollbacks traceable)
 #   PUID/PGID           optional, owner of DATA_DIR (default 1000:1000)
 #   FORWARDED_ALLOW_IPS optional, address(es) of the reverse proxy whose X-Forwarded-*
@@ -13,6 +15,8 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       PERSONAL_FINANCE_DATA: /data
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ALLOWED_EMAIL: ${ALLOWED_EMAIL:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ${DATA_DIR}:/data
