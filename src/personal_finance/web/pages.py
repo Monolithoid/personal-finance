@@ -186,7 +186,9 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
         f'<div class="choices">{boxes}</div></fieldset>'
         f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
         "Revoir aussi les opérations déjà examinées (confirmées ou rejetées)</label>"
-        '<p><button class="primary">Proposer des catégories</button></p></form></details>'
+        '<p><button class="primary">Proposer des catégories</button></p>'
+        '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
+        "Demande en cours, cela peut prendre quelques minutes. Gardez cette page ouverte.</p></form></details>"
     )
 
 
