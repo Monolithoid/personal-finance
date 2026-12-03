@@ -260,6 +260,14 @@ def get_transaction(conn: sqlite3.Connection, transaction_id: int) -> dict | Non
     return dict(row) if row else None
 
 
+def list_category_pairs(conn: sqlite3.Connection) -> list[tuple[str, str | None]]:
+    """Every (category, subcategory) in use, the category alone included."""
+    rows = conn.execute("SELECT DISTINCT category, subcategory FROM transactions WHERE category IS NOT NULL")
+    pairs = {(r[0], r[1]) for r in rows}
+    pairs |= {(category, None) for category, _ in pairs}
+    return sorted(pairs, key=lambda p: (p[0].lower(), (p[1] or "").lower()))
+
+
 def list_subcategories(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("SELECT DISTINCT subcategory FROM transactions WHERE subcategory IS NOT NULL ORDER BY 1")
     return [r[0] for r in rows]

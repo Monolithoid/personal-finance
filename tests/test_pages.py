@@ -297,3 +297,25 @@ def test_filters_apply_on_choice_with_a_button_as_fallback(client, data):
     text = client.get("/transactions").text
     assert '<script src="/static/filters.js" defer></script>' in text and ">Filtrer</button>" in text
     assert client.get("/static/filters.js").status_code == 200
+
+
+def test_the_category_is_picked_from_a_list(client, data):
+    send(client, "x.csv", csv_bytes(), profile="credit-mutuel-account", account="main")
+    tx = first_id(data, "STREAMING")
+    form = client.get(f"/transactions/{tx}").text
+    assert '<optgroup label="Logement">' in form and '<optgroup label="Revenus">' in form
+    assert 'value="[&quot;Loisirs&quot;, &quot;Abonnements&quot;]" selected' in form
+    client.post(f"/transactions/{tx}", data={"choice": '["Logement", "Energie"]'})
+    saved = lambda: service.get_transaction(connect(data / "finance.sqlite"), tx)
+    assert (saved()["category"], saved()["subcategory"]) == ("Logement", "Energie")
+    client.post(f"/transactions/{tx}", data={"choice": '["Logement", ""]', "subcategory": "Eau"})
+    assert (saved()["category"], saved()["subcategory"]) == ("Logement", "Eau")
+    client.post(f"/transactions/{tx}", data={"choice": '["Logement", ""]', "category": "Neuve"})
+    assert (saved()["category"], saved()["subcategory"]) == ("Neuve", None)
+
+
+@pytest.mark.parametrize("choice", ["", "x", "[1, 2]", '["a"]', '{"a": 1}', "[" * 400, '["(none)", ""]'])
+def test_a_forged_choice_is_refused(client, data, choice):
+    send(client, "x.ofx", ofx_bytes())
+    tx = first_id(data, "STREAMING")
+    assert client.post(f"/transactions/{tx}", data={"choice": choice}).status_code == 400

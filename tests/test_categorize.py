@@ -328,3 +328,23 @@ def test_one_single_view(client, ledger):
     assert r.headers["location"] == "/transactions?q=GARAGE&page=1&did=accept&done=1"
     assert "1 propositions validées" in client.get(r.headers["location"]).text
     assert "<b>" not in client.get("/transactions", params={"did": "<b>", "done": "<b>"}).text
+
+
+def test_llm_may_suggest_a_better_filing_and_keeps_to_its_names(ledger):
+    for i in range(categorize.BATCH + 1):
+        add(ledger, "MARQUE" + "".join(chr(65 + int(d)) for d in f"{i:02d}"), "Divers")
+    systems = []
+
+    class Free(Fake):
+        def ask(self, system, *a):
+            systems.append(system)
+            return super().ask(system, *a)
+
+    fake = Free("Maison connectée")
+    categorize.propose(ledger, fake, categories={"Divers"})
+    assert "not bound" in systems[0] and len(fake.prompts) == 2
+    assert json.loads(fake.prompts[0])["already_proposed"] == []
+    assert json.loads(fake.prompts[1])["already_proposed"] == [{"category": "Maison connectée", "subcategory": ""}]
+    assert categorize.pending(ledger)[0]["new"]
+    categorize.evaluate(ledger, fake, sample=5)
+    assert systems[-1] == categorize.SYSTEM_LISTED

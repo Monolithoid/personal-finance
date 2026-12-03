@@ -6,6 +6,7 @@ request is escaped before it reaches the HTML.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -273,16 +274,36 @@ def transactions(
     return _list_page(query, notice=notice)
 
 
+def _choices(pairs: list[tuple[str, str | None]], current: tuple[str | None, str | None]) -> str:
+    """A drop-down of the categories in use, grouped; the value is the JSON of the pair."""
+    groups: dict[str, list[str]] = {}
+    for category, subcategory in pairs:
+        if categorize.is_placeholder(category):
+            continue
+        value = escape(json.dumps([category, subcategory or ""]))
+        mark = " selected" if (category, subcategory) == current else ""
+        groups.setdefault(category, []).append(f'<option value="{value}"{mark}>{escape(subcategory or category)}</option>')
+    options = "".join(f'<optgroup label="{escape(name)}">{"".join(items)}</optgroup>' for name, items in groups.items())
+    return f'<select name="choice"><option value="">choisir…</option>{options}</select>'
+
+
+def _pair(choice: str) -> tuple[str, str]:
+    """The pair sent by the drop-down, or empty strings when absent or malformed."""
+    try:
+        value = json.loads(choice[:500])
+    except (ValueError, RecursionError):
+        return "", ""
+    if isinstance(value, list) and len(value) == 2 and all(isinstance(v, str) for v in value):
+        return value[0], value[1]
+    return "", ""
+
+
 def _category_page(transaction_id: int, back: str, error: str = "", status: int = 200) -> HTMLResponse:
     with closing(connect()) as conn:
         t = service.get_transaction(conn, transaction_id)
         if t is None:
             raise HTTPException(404, "Opération inconnue.")
-        categories = service.list_categories(conn)
-        subcategories = service.list_subcategories(conn)
-
-    def datalist(name: str, values: list[str]) -> str:
-        return f'<datalist id="{name}">{"".join(f"<option value={chr(34)}{escape(v)}{chr(34)}>" for v in values)}</datalist>'
+        pairs = service.list_category_pairs(conn)
 
     same = (
         f'<label class="check"><input type="checkbox" name="same_label" value="1"> Appliquer aussi aux '
@@ -295,10 +316,10 @@ def _category_page(transaction_id: int, back: str, error: str = "", status: int 
         f'{alert}<p class="panel">{escape(day(t["date"]))} · {escape(t["account"])} · {escape(t["label"])} · '
         f'<strong>{euros(t["amount_cents"], plus=True)}</strong></p>'
         f'<form class="panel stack" method="post" action="/transactions/{transaction_id}">'
-        f'<label>Catégorie (existante ou nouvelle) <input name="category" list="categories" maxlength="{MAX_NAME}" '
-        f'value="{escape(t["category"] or "")}" required></label>{datalist("categories", categories)}'
-        f'<label>Sous-catégorie (facultative) <input name="subcategory" list="subcategories" maxlength="{MAX_NAME}" '
-        f'value="{escape(t["subcategory"] or "")}"></label>{datalist("subcategories", subcategories)}'
+        f'<label>Catégorie {_choices(pairs, (t["category"], t["subcategory"]))}</label>'
+        '<fieldset><legend>Ou en créer une nouvelle</legend>'
+        f'<label>Nouvelle catégorie <input name="category" maxlength="{MAX_NAME}"></label>'
+        f'<label>Nouvelle sous-catégorie (facultative) <input name="subcategory" maxlength="{MAX_NAME}"></label></fieldset>'
         f'{same}<input type="hidden" name="back" value="{escape(back)}">'
         f'<button class="primary">Enregistrer</button> <a href="/transactions?{escape(back)}">Annuler</a></form>'
     )
@@ -315,10 +336,14 @@ def save_category(
     transaction_id: int = TransactionId,
     category: str = Form(""),
     subcategory: str = Form(""),
+    choice: str = Form(""),
     same_label: str = Form(""),
     back: str = Form(""),
 ) -> Response:
     category, subcategory, back = category.strip(), subcategory.strip(), _back(back)
+    if not category:  # nothing typed: the drop-down, to which a new subcategory may be added
+        category, listed = _pair(choice)
+        subcategory = subcategory or listed
     names = (category, subcategory)
     if not category or category == service.NO_CATEGORY or any(len(n) > MAX_NAME or not n.isprintable() for n in names):
         return _category_page(
