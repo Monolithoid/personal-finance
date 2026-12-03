@@ -190,9 +190,40 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
     )
 
 
+def _profile_form(text: str, open_: bool) -> str:
+    return (
+        f'<details class="panel"{" open" if open_ else ""}><summary>Mon profil (contexte donné au LLM)</summary>'
+        '<form class="run" method="post" action="/profile">'
+        '<p class="muted">Décrivez ce qui aide à comprendre vos dépenses : enfants, voiture, magasins habituels, '
+        "logement, loisirs… Ce texte est envoyé à OpenAI à chaque demande : n’y mettez rien que vous ne voulez pas transmettre.</p>"
+        f'<label>Mon profil <textarea name="profile" rows="8" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
+        '<p><button class="primary">Enregistrer le profil</button></p></form></details>'
+    )
+
+
+def _pager(number: int, pages: int, total: int, link) -> str:
+    """Précédent | 1 | … | 4 | 5 | 6 | … | Dernière | Suivant"""
+    shown = sorted({1, pages, *range(max(1, number - 2), min(pages, number + 2) + 1)})
+    items = [link(number - 1, "Précédent") if number > 1 else "<span>Précédent</span>"]
+    previous = 0
+    for n in shown:
+        if n - previous > 1:
+            items.append("<span>…</span>")
+        previous = n
+        if n < pages:
+            items.append(f'<span aria-current="page">{n}</span>' if n == number else link(n, str(n)))
+    last = f"Dernière ({pages})"
+    items.append(f'<span aria-current="page">{last}</span>' if number == pages else link(pages, last))
+    items.append(link(number + 1, "Suivant") if number < pages else "<span>Suivant</span>")
+    return (
+        f'<nav class="pager" aria-label="Pages"><span>{total} opérations, page {number} sur {pages}</span>'
+        f'<span class="numbers">{"".join(items)}</span></nav>'
+    )
+
+
 def _list_page(
     query: dict[str, str], *, notice: str = "", status: int = 200,
-    selected: set[str] | None = None, again: bool = False, run_open: bool = False,
+    selected: set[str] | None = None, again: bool = False, run_open: bool = False, profile_open: bool = False,
 ) -> HTMLResponse:
     """The operations, filtered by `query`, with what the LLM or the rules think of them."""
     account, category, q = query.get("account", ""), query.get("category", ""), query.get("q", "")
@@ -221,6 +252,7 @@ def _list_page(
         opinions = {p["id"]: p for p in categorize.compared(conn, PAGE_SIZE, [t["id"] for t in rows])}
         waiting = categorize.count_pending(conn)
         choices = categorize.checkable(conn)
+        profile = service.get_profile(conn)
     form = (
         '<form class="panel filters" method="get" action="/transactions">'
         f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
@@ -252,15 +284,10 @@ def _list_page(
     def link(n: int, text: str) -> str:
         return f'<a href="/transactions?{escape(urlencode({**kept, "page": n}))}">{text}</a>'
 
-    nav = []
-    if number > 1:
-        nav.append(link(number - 1, "Plus récentes"))
-    if number < pages:
-        nav.append(link(number + 1, "Plus anciennes"))
-    pager = f'<p class="pager"><span>{total} opérations, page {number} sur {pages}</span><span>{" · ".join(nav)}</span></p>'
+    pager = _pager(number, pages, total, link)
     run = _run_form(choices, selected, again, run_open)
     script = '<script src="/static/filters.js" defer></script>'
-    body = f"{notice}{run}{form}{table}{pager}{script}"
+    body = f"{notice}{_profile_form(profile, profile_open)}{run}{form}{pager}{table}{pager}{script}"
     return HTMLResponse(page("Opérations", body, "/transactions"), status_code=status)
 
 
@@ -270,8 +297,10 @@ def transactions(
     number_: str = Query("", alias="page"), did: str = "", done: str = "",
 ) -> HTMLResponse:
     notice = ""
-    if did in DECISIONS and done.isdecimal() and len(done) < 10:
-        notice = f'<p class="notice" role="status">{int(done)} propositions {DECISIONS[did]}.</p>'
+    if did == "profile":
+        notice = '<p class="notice toast" role="status">Profil enregistré.</p>'
+    elif did in DECISIONS and done.isdecimal() and len(done) < 10:
+        notice = f'<p class="notice toast" role="status">{int(done)} propositions {DECISIONS[did]}.</p>'
     query = {"account": account, "category": category, "since": since, "until": until, "q": q,
              "opinion": opinion, "page": number_}
     return _list_page(query, notice=notice)
@@ -357,6 +386,19 @@ def save_category(
             raise HTTPException(404, "Opération inconnue.")
         service.set_category(conn, transaction_id, category, subcategory or None, same_label=bool(same_label))
     return RedirectResponse(f"/transactions?{back}", status_code=303)
+
+
+@router.post("/profile")
+def save_profile(profile: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        try:
+            service.set_profile(conn, profile)
+        except ValueError:
+            return _list_page(
+                {}, notice=f'<p class="alert refused" role="alert">Profil non enregistré : {service.MAX_PROFILE} '
+                "caractères affichables au maximum.</p>", status=400, profile_open=True,
+            )
+    return RedirectResponse("/transactions?did=profile", status_code=303)
 
 
 @router.get("/proposals")

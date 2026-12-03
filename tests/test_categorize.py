@@ -361,3 +361,43 @@ def test_filters_to_correct_and_disagreements(client, ledger):
     assert "en désaccord, en rouge (1)" in red and "1 opérations, page 1 sur 1" in red
     categorize.accept(ledger, categorize.differing_ids(ledger))
     assert "Aucune opération ne correspond" in client.get("/transactions", params={"opinion": "differs"}).text
+
+
+def test_profile_is_saved_escaped_and_sent(client, ledger, monkeypatch):
+    text = "Deux enfants </textarea><b>x\r\nVoiture inventée, courses chez Magasin Exemple\r\na.person@example.org"
+    assert client.post("/profile", data={"profile": text}, follow_redirects=False).headers["location"] == "/transactions?did=profile"
+    page = client.get("/transactions", params={"did": "profile"}).text
+    assert "Profil enregistré" in page and "Deux enfants &lt;/textarea&gt;" in page and "</textarea><b>" not in page
+    fake = Fake()
+    categorize.propose(ledger, fake)
+    sent = json.loads(fake.prompts[0])["owner_context"]
+    assert "Magasin Exemple\n" in sent and "example.org" not in sent
+    add(ledger, "AUTRE INVENTE", "Divers")
+    categorize.evaluate(ledger, fake, sample=1)
+    assert "Magasin Exemple" in fake.prompts[-1]
+    assert client.post("/profile", data={"profile": "x" * 2001}).status_code == 400
+    assert client.post("/profile", data={"profile": "a\x07"}).status_code == 400
+    assert service.get_profile(ledger).startswith("Deux enfants")
+    client.post("/profile", data={"profile": ""})
+    assert service.get_profile(ledger) == ""
+
+
+def test_profile_is_closed_to_visitors(data):
+    assert TestClient(app, base_url="https://testserver").post("/profile", data={"profile": "x"}).status_code == 401
+
+
+def test_pages_are_numbered_above_and_below(client, ledger):
+    for i in range(500):
+        ledger.execute("INSERT INTO transactions (account_id, date, label, amount_cents) VALUES (1, '2026-01-01', 'LIGNE', -1)")
+    ledger.commit()
+    page = client.get("/transactions", params={"q": "LIGNE", "page": 5}).text
+    assert page.count('<nav class="pager"') == 2
+    pager = page.split('<nav class="pager"')[1].split("</nav>")[0]
+    for n in (1, 3, 4, 6, 7):
+        assert f"page={n}\">{n}</a>" in pager
+    assert '<span aria-current="page">5</span>' in pager and "…" in pager and "page=10\">Dernière (10)</a>" in pager
+    assert "page=4\">Précédent</a>" in pager and "page=6\">Suivant</a>" in pager and "page=8\"" not in pager
+    last = client.get("/transactions", params={"q": "LIGNE", "page": 10}).text
+    assert '<span aria-current="page">Dernière (10)</span>' in last and "<span>Suivant</span>" in last
+    single = client.get("/transactions", params={"q": "LIBRAIRIE"}).text
+    assert "page 1 sur 1" in single
