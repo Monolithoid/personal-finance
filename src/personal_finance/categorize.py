@@ -11,6 +11,7 @@ import json
 import random
 import re
 import sqlite3
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -21,6 +22,9 @@ MAX_LABELS = 120  # labels sent per run: bounds the cost and the duration of a c
 MAX_EXAMPLES = 80
 AGREEMENT = 0.8  # share of the known uses of a label a rule needs
 MAX_NAME = 60
+# Names a bank gives to what it could not categorise: they are not categories.
+PLACEHOLDERS = frozenset({"a categoriser", "non categorise", "non categorisee"})
+PENDING, REJECTED, CONFIRMED = 0, 1, 2  # proposals.rejected
 
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,4})?\b")
 _CARD = re.compile(r"[X*]{4,}\w+")
@@ -78,6 +82,11 @@ def key(tx: dict) -> tuple[str, bool]:
     return " ".join(words.split()), tx["amount_cents"] > 0
 
 
+def is_placeholder(category: str) -> bool:
+    plain = unicodedata.normalize("NFKD", category).encode("ascii", "ignore").decode()
+    return " ".join(plain.lower().split()) in PLACEHOLDERS
+
+
 def _operations(conn: sqlite3.Connection, where: str) -> list[dict]:
     sql = f"""SELECT t.id, t.label, t.amount_cents, t.category, t.subcategory, t.category_source
               FROM transactions t WHERE t.is_internal = 0 AND {where} ORDER BY t.date DESC, t.id DESC"""
@@ -85,8 +94,8 @@ def _operations(conn: sqlite3.Connection, where: str) -> list[dict]:
 
 
 def labelled(conn: sqlite3.Connection) -> list[dict]:
-    """Operations whose category comes from the bank or from the owner."""
-    return _operations(conn, "t.category IS NOT NULL")
+    """Operations with a real category, from the bank, the owner or an accepted proposal."""
+    return [t for t in _operations(conn, "t.category IS NOT NULL") if not is_placeholder(t["category"])]
 
 
 def learn(known: list[dict]) -> dict[tuple[str, bool], Guess]:
@@ -120,7 +129,8 @@ def _examples(known: list[dict]) -> list[dict]:
 
 def _name(value: object) -> str | None:
     text = value.strip() if isinstance(value, str) else ""
-    return text if text and len(text) <= MAX_NAME and text.isprintable() and text != NO_CATEGORY else None
+    usable = text and len(text) <= MAX_NAME and text.isprintable() and text != NO_CATEGORY
+    return text if usable and not is_placeholder(text) else None
 
 
 def ask_llm(llm, operations: list[dict], categories: list[tuple[str, str]], examples: list[dict]) -> dict[int, Guess]:
@@ -153,52 +163,97 @@ def _pairs(known: list[dict]) -> list[tuple[str, str]]:
     return sorted({(t["category"], t["subcategory"] or "") for t in known})
 
 
-def _store(conn: sqlite3.Connection, ids: list[int], guess: Guess) -> None:
+def _store(conn: sqlite3.Connection, ops: list[dict], guess: Guess) -> int:
+    """Keep a guess for alike operations. One that agrees with the current category is
+    recorded as a confirmation, not submitted to the owner. Returns how many agreed."""
+    agreed = [
+        t["category"] == guess.category and guess.subcategory in (None, t["subcategory"]) for t in ops
+    ]
     conn.executemany(
-        """INSERT OR IGNORE INTO proposals (transaction_id, category, subcategory, source, confidence)
-           VALUES (?, ?, ?, ?, ?)""",
-        [(i, guess.category, guess.subcategory, guess.source, guess.confidence) for i in ids],
+        """INSERT OR IGNORE INTO proposals (transaction_id, category, subcategory, source, confidence, rejected)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        [
+            (t["id"], guess.category, guess.subcategory, guess.source, guess.confidence, CONFIRMED if same else PENDING)
+            for t, same in zip(ops, agreed)
+        ],
     )
+    return sum(agreed)
 
 
-def propose(conn: sqlite3.Connection, llm=None, *, max_labels: int = MAX_LABELS) -> dict[str, int]:
-    """Make proposals for operations without category or proposal. Alike operations are
-    asked about once. Each request is saved as soon as it is answered."""
+def checkable(conn: sqlite3.Connection) -> list[tuple[str, int, bool]]:
+    """What can be submitted to a check: (category or NO_CATEGORY, operations, selected by
+    default). Choices made by hand and internal transfers are never checked again."""
+    rows = conn.execute(
+        """SELECT COALESCE(category, ?) AS name, COUNT(*) AS n FROM transactions
+           WHERE is_internal = 0 AND category_source IS NOT 'manuel' GROUP BY name ORDER BY name""",
+        (NO_CATEGORY,),
+    )
+    result = [(r["name"], r["n"], r["name"] == NO_CATEGORY or is_placeholder(r["name"])) for r in rows]
+    return sorted(result, key=lambda item: not item[2])
+
+
+def propose(
+    conn: sqlite3.Connection,
+    llm=None,
+    *,
+    categories: set[str] | None = None,
+    again: bool = False,
+    max_labels: int = MAX_LABELS,
+) -> dict[str, int]:
+    """Check the operations of the chosen categories (NO_CATEGORY for those without one;
+    by default those and the bank's placeholders). Rules and examples come from the other
+    operations, and the current category is not shown to the LLM. Operations already
+    examined are skipped unless `again`. Alike operations are asked about once; each
+    request is saved as soon as it is answered."""
+    if categories is None:
+        categories = {name for name, _, selected in checkable(conn) if selected}
+    targets = [
+        t
+        for t in _operations(conn, "t.category_source IS NOT 'manuel'")
+        if (t["category"] if t["category"] is not None else NO_CATEGORY) in categories
+    ]
+    if again:  # forget earlier refusals and confirmations of the selection
+        conn.executemany(
+            "DELETE FROM proposals WHERE transaction_id = ? AND rejected != ?",
+            [(t["id"], PENDING) for t in targets],
+        )
+    examined = {r[0] for r in conn.execute("SELECT transaction_id FROM proposals")}
+    targets = [t for t in targets if t["id"] not in examined]
     known = labelled(conn)
-    rules = learn(known)
-    targets = _operations(
-        conn, "t.category IS NULL AND t.category_source IS NOT 'manuel' "
-        "AND t.id NOT IN (SELECT transaction_id FROM proposals)"
-    )
-    groups: dict[tuple[str, bool], list[dict]] = {}
+    chosen = {t["id"] for t in targets}
+    others = [t for t in known if t["id"] not in chosen]
+    rules = learn(others)
+    groups: dict[tuple, list[dict]] = {}
     for tx in targets:
-        groups.setdefault(key(tx), []).append(tx)
-    counts = {"regle": 0, "llm": 0, "left": 0}
+        groups.setdefault((key(tx), tx["category"], tx["subcategory"]), []).append(tx)
+    counts = {"targets": len(targets), "regle": 0, "llm": 0, "confirmed": 0, "left": 0}
     unknown = []
-    for k, ops in groups.items():
-        if k in rules:
-            _store(conn, [t["id"] for t in ops], rules[k])
-            counts["regle"] += len(ops)
+    for (alike, _, _), ops in groups.items():
+        if alike in rules:
+            agreed = _store(conn, ops, rules[alike])
+            counts["confirmed"] += agreed
+            counts["regle"] += len(ops) - agreed
         else:
             unknown.append(ops)
     conn.commit()
     if llm is not None:
-        categories, examples = _pairs(known), _examples(known)
+        names, examples = _pairs(known), _examples(others)
         asked = unknown[:max_labels]
         for start in range(0, len(asked), BATCH):
             batch = asked[start : start + BATCH]
-            guesses = ask_llm(llm, [ops[0] for ops in batch], categories, examples)
+            guesses = ask_llm(llm, [ops[0] for ops in batch], names, examples)
             for ops in batch:
                 if guess := guesses.get(ops[0]["id"]):
-                    _store(conn, [t["id"] for t in ops], guess)
-                    counts["llm"] += len(ops)
+                    agreed = _store(conn, ops, guess)
+                    counts["confirmed"] += agreed
+                    counts["llm"] += len(ops) - agreed
             conn.commit()
-    counts["left"] = len(targets) - counts["regle"] - counts["llm"]
+    counts["left"] = len(targets) - counts["regle"] - counts["llm"] - counts["confirmed"]
     return counts
 
 
 _PENDING = """FROM proposals p JOIN transactions t ON t.id = p.transaction_id
-              WHERE p.rejected = 0 AND t.category IS NULL AND t.category_source IS NOT 'manuel'"""
+              WHERE p.rejected = 0 AND t.category_source IS NOT 'manuel'"""
 
 
 def count_pending(conn: sqlite3.Connection) -> int:
@@ -207,20 +262,21 @@ def count_pending(conn: sqlite3.Connection) -> int:
 
 def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
     """Proposals waiting for the owner, the surest first. `new` marks an unused category."""
-    sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, p.category, p.subcategory, p.source, p.confidence,
+    sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category AS current, p.category, p.subcategory,
+                     p.source, p.confidence,
                      NOT EXISTS (SELECT 1 FROM transactions k WHERE k.category = p.category) AS new
               {_PENDING} ORDER BY p.confidence DESC, t.date DESC, t.id DESC LIMIT ?"""
     return [dict(r) for r in conn.execute(sql, (limit,))]
 
 
 def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
-    """Apply the accepted proposals; never over a category set meanwhile."""
+    """Apply the accepted proposals; never over a choice made by hand."""
     done = 0
     for number in ids:
         done += conn.execute(
             """UPDATE transactions SET (category, subcategory, category_source) =
                  (SELECT category, subcategory, source FROM proposals WHERE transaction_id = ?)
-               WHERE id = ? AND category IS NULL AND category_source IS NOT 'manuel'
+               WHERE id = ? AND category_source IS NOT 'manuel'
                  AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
             (number, number),
         ).rowcount
@@ -230,7 +286,7 @@ def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
 
 
 def reject(conn: sqlite3.Connection, ids: list[int]) -> int:
-    """Refuse proposals; the operation is not proposed again."""
+    """Refuse proposals; the operation is not examined again unless asked to."""
     done = conn.executemany(
         "UPDATE proposals SET rejected = 1 WHERE transaction_id = ? AND rejected = 0", [(i,) for i in ids]
     ).rowcount

@@ -262,16 +262,38 @@ def _proposal_row(p: dict, palette: Palette) -> str:
     return (
         f'<tr><td><input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}></td>'
         f'<td class="nowrap">{escape(day(p["date"]))}</td><td>{escape(p["label"])}</td>'
+        f'<td>{escape(p["current"] or "–")}</td>'
         f'<td><span class="pill">{palette.dot(p["category"])}{escape(text)}</span>{new}</td>'
         f'<td class="nowrap">{origin}, {round(p["confidence"] * 100)} %</td>'
         f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td><td><a href="{link}">Corriger</a></td></tr>'
     )
 
 
-def _proposals_page(notice: str = "", status: int = 200) -> HTMLResponse:
+def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, again: bool) -> str:
+    if not choices:
+        return "<p>Aucune opération à examiner.</p>"
+    boxes = "".join(
+        f'<label class="check"><input type="checkbox" name="categories" value="{escape(name)}"'
+        f'{" checked" if (default if selected is None else name in selected) else ""}> '
+        f'{escape("sans catégorie" if name == service.NO_CATEGORY else name)} <small>({n})</small></label>'
+        for name, n, default in choices
+    )
+    return (
+        '<form class="panel run" method="post" action="/proposals/run"><fieldset><legend>Catégories à vérifier</legend>'
+        f'<div class="choices">{boxes}</div></fieldset>'
+        f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
+        "Revoir aussi les opérations déjà examinées (confirmées ou rejetées)</label>"
+        '<p><button class="primary">Proposer des catégories</button></p></form>'
+    )
+
+
+def _proposals_page(
+    notice: str = "", status: int = 200, selected: set[str] | None = None, again: bool = False
+) -> HTMLResponse:
     with closing(connect()) as conn:
         total = categorize.count_pending(conn)
         rows = categorize.pending(conn, PAGE_SIZE)
+        choices = categorize.checkable(conn)
         palette = Palette(*service.category_ranking(conn))
     setup = (
         f'<p class="muted">Les règles apprises de vos opérations passent d’abord, puis le modèle {escape(llm.model())} : '
@@ -279,13 +301,13 @@ def _proposals_page(notice: str = "", status: int = 200) -> HTMLResponse:
         if llm.configured()
         else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
     )
-    run = '<form method="post" action="/proposals/run"><button class="primary">Proposer des catégories</button></form>'
+    run = _run_form(choices, selected, again)
     table = "<p>Aucune proposition en attente.</p>"
     if rows:
         table = (
             f'<p>{total} en attente, {len(rows)} affichées. Les propositions sûres à {round(SURE * 100)} % sont cochées.</p>'
             '<form method="post" action="/proposals" class="decide"><div class="panel scroll"><table><thead><tr><th></th>'
-            '<th>Date</th><th>Libellé</th><th>Proposition</th><th>Origine</th><th class="amount">Montant</th><th></th></tr></thead>'
+            '<th>Date</th><th>Libellé</th><th>Actuelle</th><th>Proposition</th><th>Origine</th><th class="amount">Montant</th><th></th></tr></thead>'
             f'<tbody>{"".join(_proposal_row(p, palette) for p in rows)}</tbody></table></div>'
             '<p><button class="primary" name="action" value="accept">Valider la sélection</button> '
             '<button name="action" value="reject">Rejeter la sélection</button></p></form>'
@@ -299,24 +321,33 @@ def proposals() -> HTMLResponse:
 
 
 @router.post("/proposals/run", response_class=HTMLResponse)
-def run_proposals() -> HTMLResponse:
+def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HTMLResponse:
+    selected = set(categories)
+    if not selected:
+        return _proposals_page('<p class="alert" role="alert">Choisissez au moins une catégorie à vérifier.</p>', 400, selected)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return _proposals_page('<p class="alert" role="alert">Une demande est déjà en cours.</p>', 409)
     try:
         with closing(connect()) as conn:
             try:
-                counts = categorize.propose(conn, llm.OpenAI() if llm.configured() else None)
+                client = llm.OpenAI() if llm.configured() else None
+                counts = categorize.propose(conn, client, categories=selected, again=bool(again))
             except llm.LLMError:
                 return _proposals_page(
                     '<p class="alert refused" role="alert">Le fournisseur LLM n’a pas donné de réponse utilisable '
-                    "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.</p>", 502
+                    "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.</p>", 502, selected
                 )
     finally:
         _running.release()
-    return _proposals_page(
-        f'<p class="notice" role="status">Nouvelles propositions : {counts["regle"]} par les règles, {counts["llm"]} par le LLM. '
-        f'{counts["left"]} opérations restent sans proposition.</p>'
-    )
+    if counts["targets"]:
+        text = (
+            f'{counts["targets"]} opérations examinées. Nouvelles propositions : {counts["regle"]} par les règles, '
+            f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
+            "(relancez pour continuer)."
+        )
+    else:
+        text = "Rien de nouveau à examiner dans cette sélection. Cochez « Revoir aussi » pour recommencer."
+    return _proposals_page(f'<p class="notice" role="status">{text}</p>', selected=selected)
 
 
 @router.post("/proposals")

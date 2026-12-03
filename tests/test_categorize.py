@@ -11,6 +11,7 @@ from personal_finance.web.app import app
 import synth
 
 OWNER = "owner@gmail.com"
+RUN = {"categories": [service.NO_CATEGORY]}
 
 
 class Fake:
@@ -66,13 +67,13 @@ def test_scrub(secret):
 
 def test_rules_first_then_llm_once_per_label(ledger):
     fake = Fake()
-    assert categorize.propose(ledger, fake) == {"regle": 1, "llm": 2, "left": 0}
+    assert categorize.propose(ledger, fake) == {"targets": 3, "regle": 1, "llm": 2, "confirmed": 0, "left": 0}
     sent = json.loads(fake.prompts[0])
     assert len(sent["operations"]) == 1 and "123456" not in fake.prompts[0] and "main" not in fake.prompts[0]
     assert "RELEVE" not in fake.prompts[0] and "2026" not in fake.prompts[0]
     assert categorize.count_pending(ledger) == 3
     assert all(c is None for label, (c, _) in categories(ledger).items() if "LIBRAIRIE" in label)
-    assert categorize.propose(ledger, fake) == {"regle": 0, "llm": 0, "left": 0} and len(fake.prompts) == 1
+    assert categorize.propose(ledger, fake) == {"targets": 0, "regle": 0, "llm": 0, "confirmed": 0, "left": 0} and len(fake.prompts) == 1
 
 
 def test_accept_reject_and_manual_wins(ledger):
@@ -157,7 +158,7 @@ def client(data):
 
 def test_site_without_key_uses_rules_only(client, ledger):
     assert "Aucune clé LLM" in client.get("/proposals").text
-    r = client.post("/proposals/run")
+    r = client.post("/proposals/run", data=RUN)
     assert "1 par les règles, 0 par le LLM" in r.text and "BOULANGERIE EXEMPLE 02/01" in r.text
     number = categorize.pending(ledger)[0]["id"]
     assert "1 propositions validées" in client.post("/proposals", data={"action": "accept", "ids": [str(number)]}).text
@@ -168,7 +169,7 @@ def test_site_without_key_uses_rules_only(client, ledger):
 def test_site_with_llm_escapes_and_survives_failure(client, ledger, monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "invented-key")
     monkeypatch.setattr(llm, "OpenAI", lambda: Fake("<i>new"))
-    r = client.post("/proposals/run")
+    r = client.post("/proposals/run", data=RUN)
     assert "&lt;i&gt;new" in r.text and "<i>new" not in r.text and "nouvelle catégorie" in r.text
     ledger.execute("DELETE FROM proposals")
     ledger.commit()
@@ -178,9 +179,9 @@ def test_site_with_llm_escapes_and_survives_failure(client, ledger, monkeypatch)
             raise llm.LLMError("boom")
 
     monkeypatch.setattr(llm, "OpenAI", Broken)
-    r = client.post("/proposals/run")
+    r = client.post("/proposals/run", data=RUN)
     assert r.status_code == 502 and categorize.count_pending(ledger) == 1  # the rule's proposal is kept
-    assert client.post("/proposals/run").status_code == 502  # the lock was released
+    assert client.post("/proposals/run", data=RUN).status_code == 502  # the lock was released
 
 
 def test_proposals_are_closed_to_visitors(data):
@@ -188,3 +189,52 @@ def test_proposals_are_closed_to_visitors(data):
     assert anonymous.get("/proposals", follow_redirects=False).status_code == 303
     assert anonymous.post("/proposals/run").status_code == 401
     assert anonymous.post("/proposals", data={"action": "accept"}).status_code == 401
+
+
+def add(conn, label, category, source="banque"):
+    cur = conn.execute("INSERT INTO transactions (account_id, date, label, amount_cents, category, category_source)"
+                       " VALUES (1, '2026-03-01', ?, -100, ?, ?)", (label, category, source))
+    conn.commit()
+    return cur.lastrowid
+
+
+@pytest.mark.parametrize("name", ["A catégoriser", "À CATÉGORISER", "a  categoriser", "Non catégorisé"])
+def test_bank_placeholder_is_not_a_category(ledger, name):
+    waiting = add(ledger, "MYSTERE EXEMPLE", name)
+    add(ledger, "MYSTERE EXEMPLE", name)
+    assert all(t["category"] != name for t in categorize.labelled(ledger))
+    fake = Fake("Loisirs")
+    categorize.propose(ledger, fake)  # default selection: none and placeholders
+    assert name not in fake.prompts[0]
+    assert waiting in [p["id"] for p in categorize.pending(ledger)]
+    assert categorize.accept(ledger, [waiting]) == 1
+    assert service.get_transaction(ledger, waiting)["category"] == "Loisirs"
+
+
+def test_recheck_a_chosen_category(ledger):
+    agrees = add(ledger, "CINEMA INVENTE", "Loisirs")
+    wrong = add(ledger, "GARAGE INVENTE", "Divers")
+    mine = add(ledger, "AUTRE INVENTE", "Divers", "manuel")
+    fake = Fake("Loisirs")
+    counts = categorize.propose(ledger, fake, categories={"Loisirs", "Divers"})
+    assert (counts["targets"], counts["llm"], counts["confirmed"]) == (2, 1, 1)
+    sent = json.loads(fake.prompts[0])
+    assert not any("CINEMA" in e["label"] or "GARAGE" in e["label"] for e in sent["examples"])  # no answer leaked
+    assert [p["id"] for p in categorize.pending(ledger)] == [wrong]
+    assert categorize.pending(ledger)[0]["current"] == "Divers"
+    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"})["targets"] == 0
+    categorize.reject(ledger, [wrong])
+    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"}, again=True)["targets"] == 2
+    assert categorize.accept(ledger, [wrong, agrees, mine]) == 1
+    assert service.get_transaction(ledger, wrong)["category"] == "Loisirs"
+
+
+def test_site_lets_the_owner_choose_what_to_check(client, ledger):
+    add(ledger, "MYSTERE EXEMPLE", "A catégoriser")
+    add(ledger, "CINEMA INVENTE", "<b>Loisirs")
+    page = client.get("/proposals").text
+    assert 'value="A catégoriser" checked' in page and 'value="(none)" checked' in page
+    assert 'value="&lt;b&gt;Loisirs">' in page and "<b>Loisirs" not in page
+    assert client.post("/proposals/run").status_code == 400
+    r = client.post("/proposals/run", data={"categories": ["<b>Loisirs"]})
+    assert "1 opérations examinées" in r.text
