@@ -19,7 +19,7 @@ PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
-PAGES = frozenset({"/", "/transactions", "/import"})  # visitors are sent to sign in
+PAGES = frozenset({"/", "/transactions", "/proposals", "/import"})  # visitors are sent to sign in
 # The file limit plus room for the multipart envelope and the other fields.
 MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 

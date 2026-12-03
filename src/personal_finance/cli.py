@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import service
+from . import categorize, llm, service
 from .money import format_cents
 from .readers.csv_profile import list_profiles
 from .store import connect
@@ -34,6 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--since")
     p.add_argument("--until")
 
+    sub.add_parser("categorize", help="propose categories (rules, then the LLM if LLM_API_KEY is set)")
+
+    p = sub.add_parser("evaluate", help="measure rules and LLM on operations already categorised")
+    p.add_argument("--sample", type=int, default=200, help="operations hidden then guessed")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no-llm", action="store_true", help="rules only, nothing is sent")
+
     args = ap.parse_args(argv)
     try:
         conn = connect()
@@ -46,6 +53,18 @@ def main(argv: list[str] | None = None) -> int:
             for a in service.list_accounts(conn):
                 parent = f" (card of {a['parent']})" if a["parent"] else ""
                 print(f"{a['label']}{parent}: {a['transactions']} operations, {a['first_date']} .. {a['last_date']}")
+        elif args.cmd == "categorize":
+            counts = categorize.propose(conn, llm.OpenAI() if llm.configured() else None)
+            print(f"proposed by rules {counts['regle']}, by the LLM {counts['llm']}, left {counts['left']}")
+        elif args.cmd == "evaluate":
+            client = None if args.no_llm or not llm.configured() else llm.OpenAI()
+            if client is None:
+                print("rules only: nothing is sent to a provider")
+            for s in categorize.evaluate(conn, client, sample=args.sample, seed=args.seed):
+                right = f"{s.correct / s.answered:.0%}" if s.answered else "-"
+                print(f"{s.name:<28} answered {s.answered}/{s.total}, right when answering {right}, right overall {s.correct / s.total:.0%}")
+            if client:
+                print(f"model {client.model}: {client.input_tokens} input tokens, {client.output_tokens} output tokens")
         elif args.cmd == "list":
             for t in service.list_transactions(
                 conn, account=args.account, since=args.since, until=args.until,

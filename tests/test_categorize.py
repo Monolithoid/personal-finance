@@ -1,0 +1,190 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from personal_finance import categorize, cli, llm, service
+from personal_finance.store import connect
+from personal_finance.web import auth
+from personal_finance.web.app import app
+
+import synth
+
+OWNER = "owner@gmail.com"
+
+
+class Fake:
+    """Answers every operation with the same invented category."""
+
+    def __init__(self, category="Vie quotidienne", confidence=0.9):
+        self.category, self.confidence, self.prompts = category, confidence, []
+
+    def ask(self, system, user, name, schema):
+        self.prompts.append(user)
+        ops = json.loads(user)["operations"]
+        return {"operations": [{"id": o["id"], "category": self.category, "subcategory": "", "confidence": self.confidence}
+                               for o in ops] + [{"id": 10**6, "category": "X", "subcategory": "", "confidence": 1}]}
+
+
+@pytest.fixture
+def data(monkeypatch, tmp_path):
+    monkeypatch.setenv("PERSONAL_FINANCE_DATA", str(tmp_path))
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "invented-client-id")
+    monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    return tmp_path
+
+
+@pytest.fixture
+def ledger(data):
+    conn = connect()
+    conn.execute("INSERT INTO accounts (label, kind) VALUES ('main', 'checking')")
+    rows = [
+        ("BOULANGERIE EXEMPLE 01/01", -500, "Courses", "banque", 0),
+        ("BOULANGERIE EXEMPLE 02/01", -600, None, None, 0),
+        ("LIBRAIRIE INVENTEE REF AB123456", -900, None, None, 0),
+        ("LIBRAIRIE INVENTEE REF CD999999", -950, None, None, 0),
+        ("RELEVE CARTE", -1000, None, None, 1),
+    ]
+    for label, cents, category, source, internal in rows:
+        conn.execute("INSERT INTO transactions (account_id, date, label, amount_cents, category, category_source, is_internal)"
+                     " VALUES (1, '2026-01-05', ?, ?, ?, ?, ?)", (label, cents, category, source, internal))
+    conn.commit()
+    return conn
+
+
+def categories(conn):
+    return {r["label"]: (r["category"], r["category_source"]) for r in conn.execute("SELECT * FROM transactions")}
+
+
+@pytest.mark.parametrize("secret", ["FR00 1234 5678 9012 3456 78", "XXXXXXXXXXXX0001", "a.person@example.org", "REF12345", "987654321"])
+def test_scrub(secret):
+    assert secret not in categorize.scrub(f"VIR {secret} EXEMPLE")
+    assert categorize.scrub(f"VIR {secret} EXEMPLE").endswith("EXEMPLE")
+
+
+def test_rules_first_then_llm_once_per_label(ledger):
+    fake = Fake()
+    assert categorize.propose(ledger, fake) == {"regle": 1, "llm": 2, "left": 0}
+    sent = json.loads(fake.prompts[0])
+    assert len(sent["operations"]) == 1 and "123456" not in fake.prompts[0] and "main" not in fake.prompts[0]
+    assert "RELEVE" not in fake.prompts[0] and "2026" not in fake.prompts[0]
+    assert categorize.count_pending(ledger) == 3
+    assert all(c is None for label, (c, _) in categories(ledger).items() if "LIBRAIRIE" in label)
+    assert categorize.propose(ledger, fake) == {"regle": 0, "llm": 0, "left": 0} and len(fake.prompts) == 1
+
+
+def test_accept_reject_and_manual_wins(ledger):
+    categorize.propose(ledger, Fake("Loisirs"))
+    a, b, c = [p["id"] for p in categorize.pending(ledger)]
+    service.set_category(ledger, a, "A la main")
+    assert categorize.accept(ledger, [a, b, 10**9]) == 1
+    assert categorize.reject(ledger, [c]) == 1
+    assert categorize.accept(ledger, [c]) == 0
+    assert categorize.count_pending(ledger) == 0
+    assert service.get_transaction(ledger, a)["category"] == "A la main"
+    assert service.get_transaction(ledger, b)["category_source"] in ("regle", "llm")
+    assert categorize.propose(ledger, Fake())["llm"] == 0  # the rejected one is not asked again
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 61, "(none)", "a\x00"])
+def test_unusable_answers_are_dropped(ledger, bad):
+    assert categorize.propose(ledger, Fake(bad))["llm"] == 0
+
+
+def test_evaluate(ledger):
+    for i in range(20):
+        ledger.execute("INSERT INTO transactions (account_id, date, label, amount_cents, category, category_source)"
+                       " VALUES (1, '2026-02-01', 'BOULANGERIE EXEMPLE', -100, 'Courses', 'banque')")
+    fake = Fake("Courses")
+    scores = categorize.evaluate(ledger, fake, sample=10)
+    assert [s.name for s in scores] == ["rules", "llm", "llm + examples", "rules, then llm + examples"]
+    assert all(s.total == 10 and s.correct == 10 for s in scores)
+    assert json.loads(fake.prompts[1])["examples"] == []
+
+
+def test_evaluate_needs_history(data):
+    with pytest.raises(ValueError):
+        categorize.evaluate(connect())
+
+
+def test_cli_evaluate_without_key_sends_nothing(ledger, capsys):
+    ledger.execute("INSERT INTO transactions (account_id, date, label, amount_cents, category) VALUES (1, '2026-02-01', 'X', -1, 'C')")
+    ledger.commit()
+    assert cli.main(["evaluate"]) == 0 and "nothing is sent" in capsys.readouterr().out
+
+
+def reply(text, status="completed"):
+    return {"status": status, "usage": {"input_tokens": 3, "output_tokens": 2},
+            "output": [{"type": "reasoning"}, {"type": "message", "content": [{"type": "output_text", "text": text}]}]}
+
+
+def test_openai_request_and_answer(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "invented-key")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    sent = []
+
+    class Response:
+        def __enter__(self):
+            return __import__("io").BytesIO(json.dumps(reply('{"operations": []}')).encode())
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", lambda request, timeout: sent.append(request) or Response())
+    client = llm.OpenAI()
+    assert client.ask("s", "u", "n", {}) == {"operations": []}
+    body = json.loads(sent[0].data)
+    assert body["model"] == "gpt-6-luna" and body["store"] is False and body["text"]["format"]["strict"] is True
+    assert (client.input_tokens, client.output_tokens) == (3, 2)
+
+
+@pytest.mark.parametrize("payload", [reply("not json"), reply("{}", "incomplete"), {"output": None}, reply("[1]")])
+def test_openai_unusable_answer(monkeypatch, payload):
+    monkeypatch.setenv("LLM_API_KEY", "invented-key")
+    with pytest.raises(llm.LLMError) as error:
+        llm.OpenAI()._read(payload)
+    assert "invented-key" not in str(error.value)
+
+
+@pytest.fixture
+def client(data):
+    c = TestClient(app, base_url="https://testserver")
+    c.cookies.set(auth.SESSION_COOKIE, auth._signer("session").sign(OWNER).decode())
+    return c
+
+
+def test_site_without_key_uses_rules_only(client, ledger):
+    assert "Aucune clé LLM" in client.get("/proposals").text
+    r = client.post("/proposals/run")
+    assert "1 par les règles, 0 par le LLM" in r.text and "BOULANGERIE EXEMPLE 02/01" in r.text
+    number = categorize.pending(ledger)[0]["id"]
+    assert "1 propositions validées" in client.post("/proposals", data={"action": "accept", "ids": [str(number)]}).text
+    assert service.get_transaction(ledger, number)["category"] == "Courses"
+    assert client.post("/proposals", data={"action": "delete"}).status_code == 400
+
+
+def test_site_with_llm_escapes_and_survives_failure(client, ledger, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "invented-key")
+    monkeypatch.setattr(llm, "OpenAI", lambda: Fake("<i>new"))
+    r = client.post("/proposals/run")
+    assert "&lt;i&gt;new" in r.text and "<i>new" not in r.text and "nouvelle catégorie" in r.text
+    ledger.execute("DELETE FROM proposals")
+    ledger.commit()
+
+    class Broken:
+        def ask(self, *a):
+            raise llm.LLMError("boom")
+
+    monkeypatch.setattr(llm, "OpenAI", Broken)
+    r = client.post("/proposals/run")
+    assert r.status_code == 502 and categorize.count_pending(ledger) == 1  # the rule's proposal is kept
+    assert client.post("/proposals/run").status_code == 502  # the lock was released
+
+
+def test_proposals_are_closed_to_visitors(data):
+    anonymous = TestClient(app, base_url="https://testserver")
+    assert anonymous.get("/proposals", follow_redirects=False).status_code == 303
+    assert anonymous.post("/proposals/run").status_code == 401
+    assert anonymous.post("/proposals", data={"action": "accept"}).status_code == 401
