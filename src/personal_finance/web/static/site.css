@@ -15,6 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 sys
 a { color: var(--text); }
 a:hover { color: #fff; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.brand { display: flex; }
 header form { margin-left: auto; }
 nav { display: flex; flex-wrap: wrap; gap: 1.25rem; }
 nav a { display: flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
@@ -55,6 +56,10 @@ small, .value { font-size: .8rem; }
 .c5 { background: #d9506a; fill: #d9506a; }
 .cin { background: var(--green); fill: var(--green); }
 .pill { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--edge); border-radius: 999px; padding: .15rem .65rem; font-size: .8rem; }
+a.pill { text-decoration: none; min-height: 32px; }
+a.pill:hover { border-color: var(--text); }
+.stack label.check { display: flex; gap: .6rem; align-items: center; }
+.stack input[type=checkbox] { width: 1.2rem; min-height: 1.2rem; flex: none; }
 .scroll { overflow-x: auto; padding-block: .25rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: .65rem .75rem; border-bottom: 1px solid var(--line); }

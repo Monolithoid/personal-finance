@@ -13,10 +13,11 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import Path as PathParam
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import service
 from ..readers.csv_profile import list_profiles
@@ -28,6 +29,9 @@ from .layout import page
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
 DEFAULT_REMINDER_DAYS = 35
+MAX_NAME = 60  # characters of a category or subcategory
+FILTER_KEYS = ("account", "category", "since", "until", "q", "page")
+TransactionId = PathParam(ge=1, le=2**62)
 
 router = APIRouter()
 
@@ -104,6 +108,12 @@ def _day(value: str) -> str | None:
         return None
 
 
+def _back(query: str) -> str:
+    """The filters of the list to return to. Rebuilt from known keys only, so that the
+    value sent by the browser can never lead anywhere else."""
+    return urlencode([(k, v) for k, v in parse_qsl(query[:1000]) if k in FILTER_KEYS])
+
+
 def _options(values: list[str], selected: str, empty: str, names: dict[str, str] | None = None) -> str:
     out = [f'<option value="">{escape(empty)}</option>']
     for v in values:
@@ -112,12 +122,14 @@ def _options(values: list[str], selected: str, empty: str, names: dict[str, str]
     return "".join(out)
 
 
-def _row(t: dict, palette: Palette) -> str:
+def _row(t: dict, palette: Palette, back: str) -> str:
     if t["category"]:
         text = " / ".join(filter(None, (t["category"], t["subcategory"])))
-        category = f'<span class="pill">{palette.dot(t["category"])}{escape(text)}</span>'
+        name = f'{palette.dot(t["category"])}{escape(text)}'
     else:
-        category = "–"
+        name = "Catégoriser"
+    link = f'/transactions/{t["id"]}?{urlencode({"back": back})}'
+    category = f'<a class="pill" href="{escape(link)}">{name}</a>'
     internal = " <small>(interne, hors dépenses)</small>" if t["is_internal"] else ""
     tone = "internal" if t["is_internal"] else "pos" if t["amount_cents"] > 0 else "neg"
     return (
@@ -151,21 +163,22 @@ def transactions(
     form = (
         '<form class="panel filters" method="get" action="/transactions">'
         f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
-        f'<label>Catégorie <select name="category">{_options(categories, category, "toutes")}</select></label>'
+        f'<label>Catégorie <select name="category">{_options([service.NO_CATEGORY, *categories], category, "toutes", {service.NO_CATEGORY: "sans catégorie"})}</select></label>'
         f'<label>Du <input type="date" name="since" value="{escape(filters["since"] or "")}"></label>'
         f'<label>Au <input type="date" name="until" value="{escape(filters["until"] or "")}"></label>'
         f'<label>Libellé contient <input type="search" name="q" value="{escape(q)}"></label>'
         '<button class="primary">Filtrer</button></form>'
     )
-    lines = "".join(_row(t, palette) for t in rows)
+    query = {"account": account, "category": category, "since": since, "until": until, "q": q}
+    query = {k: v for k, v in query.items() if v}
+    here = urlencode({**query, "page": number})
+    lines = "".join(_row(t, palette, here) for t in rows)
     table = (
         '<div class="panel scroll"><table><thead><tr><th>Date</th><th>Compte</th><th>Libellé</th>'
         f'<th>Catégorie</th><th class="amount">Montant</th></tr></thead><tbody>{lines}</tbody></table></div>'
         if lines
         else "<p>Aucune opération ne correspond.</p>"
     )
-    query = {"account": account, "category": category, "since": since, "until": until, "q": q}
-    query = {k: v for k, v in query.items() if v}
 
     def link(n: int, text: str) -> str:
         return f'<a href="/transactions?{escape(urlencode({**query, "page": n}))}">{text}</a>'
@@ -177,6 +190,64 @@ def transactions(
         nav.append(link(number + 1, "Plus anciennes"))
     pager = f'<p class="pager"><span>{total} opérations, page {number} sur {pages}</span><span>{" · ".join(nav)}</span></p>'
     return page("Opérations", f"{form}{table}{pager}", "/transactions")
+
+
+def _category_page(transaction_id: int, back: str, error: str = "", status: int = 200) -> HTMLResponse:
+    with closing(connect()) as conn:
+        t = service.get_transaction(conn, transaction_id)
+        if t is None:
+            raise HTTPException(404, "Opération inconnue.")
+        categories = service.list_categories(conn)
+        subcategories = service.list_subcategories(conn)
+
+    def datalist(name: str, values: list[str]) -> str:
+        return f'<datalist id="{name}">{"".join(f"<option value={chr(34)}{escape(v)}{chr(34)}>" for v in values)}</datalist>'
+
+    same = (
+        f'<label class="check"><input type="checkbox" name="same_label" value="1"> Appliquer aussi aux '
+        f'{t["same_label"]} autres opérations au même libellé (sauf celles classées à la main)</label>'
+        if t["same_label"]
+        else ""
+    )
+    alert = f'<p class="alert refused" role="alert">{escape(error)}</p>' if error else ""
+    body = (
+        f'{alert}<p class="panel">{escape(day(t["date"]))} · {escape(t["account"])} · {escape(t["label"])} · '
+        f'<strong>{euros(t["amount_cents"], plus=True)}</strong></p>'
+        f'<form class="panel stack" method="post" action="/transactions/{transaction_id}">'
+        f'<label>Catégorie (existante ou nouvelle) <input name="category" list="categories" maxlength="{MAX_NAME}" '
+        f'value="{escape(t["category"] or "")}" required></label>{datalist("categories", categories)}'
+        f'<label>Sous-catégorie (facultative) <input name="subcategory" list="subcategories" maxlength="{MAX_NAME}" '
+        f'value="{escape(t["subcategory"] or "")}"></label>{datalist("subcategories", subcategories)}'
+        f'{same}<input type="hidden" name="back" value="{escape(back)}">'
+        f'<button class="primary">Enregistrer</button> <a href="/transactions?{escape(back)}">Annuler</a></form>'
+    )
+    return HTMLResponse(page("Catégorie", body, "/transactions"), status_code=status)
+
+
+@router.get("/transactions/{transaction_id}", response_class=HTMLResponse)
+def category_form(transaction_id: int = TransactionId, back: str = "") -> HTMLResponse:
+    return _category_page(transaction_id, _back(back))
+
+
+@router.post("/transactions/{transaction_id}")
+def save_category(
+    transaction_id: int = TransactionId,
+    category: str = Form(""),
+    subcategory: str = Form(""),
+    same_label: str = Form(""),
+    back: str = Form(""),
+) -> Response:
+    category, subcategory, back = category.strip(), subcategory.strip(), _back(back)
+    names = (category, subcategory)
+    if not category or category == service.NO_CATEGORY or any(len(n) > MAX_NAME or not n.isprintable() for n in names):
+        return _category_page(
+            transaction_id, back, f"Une catégorie est obligatoire ; {MAX_NAME} caractères affichables au maximum.", 400
+        )
+    with closing(connect()) as conn:
+        if service.get_transaction(conn, transaction_id) is None:
+            raise HTTPException(404, "Opération inconnue.")
+        service.set_category(conn, transaction_id, category, subcategory or None, same_label=bool(same_label))
+    return RedirectResponse(f"/transactions?{back}", status_code=303)
 
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:

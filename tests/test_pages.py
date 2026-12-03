@@ -224,3 +224,69 @@ def test_favicon_is_public_and_linked(data):
                                   "CSV does not match profile x: 2 expected column(s) missing"])
 def test_reader_messages_are_translated(text):
     assert french.message(text, "?") != "?"
+
+
+def first_id(data, text):
+    return service.list_transactions(connect(data / "finance.sqlite"), text=text)[0]["id"]
+
+
+def test_set_a_category_by_hand_and_keep_it(client, data):
+    send(client, "x.ofx", ofx_bytes(), account="main")
+    tx = first_id(data, "STREAMING")
+    assert f'href="/transactions/{tx}?back=' in client.get("/transactions").text
+    assert "STREAMING" in client.get(f"/transactions/{tx}").text
+    r = client.post(f"/transactions/{tx}", data={"category": " Divertissement ", "back": "q=STREAMING&page=1"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/transactions?q=STREAMING&page=1"
+    send(client, "x.csv", csv_bytes(), profile="credit-mutuel-account", account="main")
+    saved = service.get_transaction(connect(data / "finance.sqlite"), tx)
+    assert (saved["category"], saved["category_source"]) == ("Divertissement", "manuel")
+    listing = client.get("/transactions", params={"category": service.NO_CATEGORY}).text
+    assert "STREAMING" not in listing and "SUPERMARCHE" in listing
+
+
+def test_same_label_spares_manual_choices(client, data):
+    rows = [(f"0{i}/01/2026", "ACHAT REPETE", f"-{i},00", "", "", "") for i in range(1, 4)]
+    send(client, "x.csv", synth.account_csv(rows).encode("latin-1"), profile="credit-mutuel-account", account="main")
+    conn = connect(data / "finance.sqlite")
+    first, second, third = [t["id"] for t in service.list_transactions(conn)]
+    service.set_category(conn, first, "Choisie")
+    assert "aux 1 autres" in client.get(f"/transactions/{second}").text
+    client.post(f"/transactions/{second}", data={"category": "Courses", "same_label": "1"})
+    assert [service.get_transaction(conn, i)["category"] for i in (first, second, third)] == ["Choisie", "Courses", "Courses"]
+
+
+@pytest.mark.parametrize("fields", [{}, {"category": "  "}, {"category": "x" * 61}, {"category": "(none)"},
+                                    {"category": "a", "subcategory": "b\x07"}])
+def test_bad_category_is_refused(client, data, fields):
+    send(client, "x.ofx", ofx_bytes())
+    tx = first_id(data, "STREAMING")
+    assert client.post(f"/transactions/{tx}", data=fields).status_code == 400
+    assert service.get_transaction(connect(data / "finance.sqlite"), tx)["category"] is None
+
+
+@pytest.mark.parametrize("back", ["https://evil.example/", "//evil.example", "next=//evil.example&q=a\r\nX: y"])
+def test_return_address_stays_on_the_list(client, data, back):
+    send(client, "x.ofx", ofx_bytes())
+    tx = first_id(data, "STREAMING")
+    r = client.post(f"/transactions/{tx}", data={"category": "a", "back": back}, follow_redirects=False)
+    target = r.headers["location"]
+    assert target.startswith("/transactions?") and "evil" not in target and "\n" not in target
+
+
+def test_category_pages_are_closed_and_escaped(client, data):
+    send(client, "x.ofx", ofx_bytes())
+    tx = first_id(data, "STREAMING")
+    anonymous = TestClient(app, base_url="https://testserver")
+    assert anonymous.get(f"/transactions/{tx}").status_code == 401
+    assert anonymous.post(f"/transactions/{tx}", data={"category": "a"}).status_code == 401
+    assert client.get("/transactions/999999").status_code == 404
+    assert client.post("/transactions/999999", data={"category": "a"}).status_code == 404
+    client.post(f"/transactions/{tx}", data={"category": '"><script>x</script>'})
+    for path in ("/", "/transactions", f"/transactions/{tx}"):
+        assert "<script>x" not in client.get(path).text
+
+
+def test_header_shows_the_icon_instead_of_the_name(client, data):
+    header = client.get("/").text.split("<header>")[1].split("</header>")[0]
+    assert 'src="/static/favicon.svg" alt="personal-finance"' in header and "<strong>" not in header

@@ -16,6 +16,9 @@ from .readers.csv_profile import check_balance_chain, load_profile, read_csv
 from .readers.ofx import read_ofx
 
 
+NO_CATEGORY = "(none)"  # stands for "not categorised" in filters and totals
+
+
 def import_file(
     conn: sqlite3.Connection,
     path: Path | str,
@@ -103,7 +106,9 @@ def _filters(
     if until:
         sql += " AND t.date <= ?"
         args.append(until)
-    if category:
+    if category == NO_CATEGORY:
+        sql += " AND t.category IS NULL"
+    elif category:
         sql += " AND t.category = ?"
         args.append(category)
     if text:
@@ -175,7 +180,7 @@ def aggregate(
 ) -> list[dict]:
     """Totals in cents grouped by 'category' or 'month'. Internal transfers (card
     settlement) are excluded by default so card purchases are not counted twice."""
-    keys = {"category": "COALESCE(t.category, '(none)')", "month": "substr(t.date, 1, 7)"}
+    keys = {"category": f"COALESCE(t.category, '{NO_CATEGORY}')", "month": "substr(t.date, 1, 7)"}
     if by not in keys:
         raise ValueError(f"cannot group by {by!r}")
     sql = f"""SELECT {keys[by]} AS key, SUM(t.amount_cents) AS total_cents, COUNT(*) AS n
@@ -236,14 +241,50 @@ def latest_month_totals(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:
     return {r["label"]: (r["month"], r["cents"]) for r in rows}
 
 
+def get_transaction(conn: sqlite3.Connection, transaction_id: int) -> dict | None:
+    """One operation, with the number of others carrying exactly the same label that a
+    manual choice could be extended to (those not already categorised by hand)."""
+    row = conn.execute(
+        """SELECT t.id, t.date, t.label, t.amount_cents, t.category, t.subcategory,
+                  t.category_source, t.is_internal, a.label AS account,
+                  (SELECT COUNT(*) FROM transactions o WHERE o.label = t.label AND o.id != t.id
+                   AND o.category_source IS NOT 'manuel') AS same_label
+           FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?""",
+        (transaction_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def list_subcategories(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute("SELECT DISTINCT subcategory FROM transactions WHERE subcategory IS NOT NULL ORDER BY 1")
+    return [r[0] for r in rows]
+
+
 def set_category(
-    conn: sqlite3.Connection, transaction_id: int, category: str, subcategory: str | None = None
-) -> None:
-    """Manual categorisation: kept over any later import or automatic proposal."""
+    conn: sqlite3.Connection,
+    transaction_id: int,
+    category: str,
+    subcategory: str | None = None,
+    *,
+    same_label: bool = False,
+) -> int:
+    """Manual categorisation: kept over any later import or automatic proposal.
+
+    `same_label` extends it to the operations with exactly the same label, except those
+    already categorised by hand. Returns the number of operations changed."""
     cur = conn.execute(
         "UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel' WHERE id = ?",
         (category, subcategory, transaction_id),
     )
     if cur.rowcount == 0:
         raise ValueError(f"unknown transaction: {transaction_id}")
+    changed = 1
+    if same_label:
+        changed += conn.execute(
+            """UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel'
+               WHERE label = (SELECT label FROM transactions WHERE id = ?) AND id != ?
+               AND category_source IS NOT 'manuel'""",
+            (category, subcategory, transaction_id, transaction_id),
+        ).rowcount
     conn.commit()
+    return changed
