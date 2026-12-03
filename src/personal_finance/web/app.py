@@ -12,12 +12,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from ..store import ENV_DATA_DIR
-from . import auth
+from . import auth, pages
+from .layout import frame
 
 PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
+PAGES = frozenset({"/", "/transactions", "/import"})  # visitors are sent to sign in
+# The file limit plus room for the multipart envelope and the other fields.
+MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 
 # What the Google sign-in button needs, and nothing else from outside.
 CSP = (
@@ -39,6 +43,7 @@ SECURITY_HEADERS = {
 
 app = FastAPI(title="personal-finance", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
+app.include_router(pages.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
@@ -52,6 +57,17 @@ def _from_another_origin(request: Request) -> bool:
         return site not in ("same-origin", "none")
     origin = request.headers.get("origin")
     return bool(origin) and urlsplit(origin).netloc != request.headers.get("host")
+
+
+def _too_large(request: Request) -> bool:
+    """Refused before anything is read: an upload is spooled to disk while it arrives.
+    A body must announce its size (the server then enforces it)."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    if "transfer-encoding" in request.headers:
+        return True
+    length = request.headers.get("content-length", "0")
+    return not length.isdecimal() or int(length) > MAX_BODY_BYTES
 
 
 class NoWebSocket:
@@ -77,12 +93,14 @@ async def gate(request: Request, call_next):
     response: Response
     if _from_another_origin(request):
         response = JSONResponse({"detail": "Cross-origin request refused."}, status_code=403)
-    elif public or auth.signed_in(request):
-        response = await call_next(request)
-    elif request.method == "GET" and path == "/":
+    elif not (public or auth.signed_in(request)) and request.method == "GET" and path in PAGES:
         response = RedirectResponse("/signin", status_code=303)
-    else:
+    elif not (public or auth.signed_in(request)):
         response = JSONResponse({"detail": "Sign in first."}, status_code=401)
+    elif _too_large(request):
+        response = JSONResponse({"detail": "Request too large or of unknown size."}, status_code=413)
+    else:
+        response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
     if not path.startswith(STATIC_PREFIX):
         response.headers["Cache-Control"] = "no-store"
@@ -99,29 +117,12 @@ def healthz() -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def _page(body: str, scripts: str = "") -> str:
-    return (
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        "<title>personal-finance</title>"
-        '<link rel="stylesheet" href="/static/site.css">'
-        f"<body><h1>personal-finance</h1>{body}{scripts}</body></html>"
-    )
-
-
 @app.get("/signin", response_class=HTMLResponse)
 def signin() -> str:
+    title = "<h1>personal-finance</h1>"
     if not auth.configured():
-        return _page("<p>Sign-in is not configured.</p>")
-    return _page(
-        '<div id="google-button"></div><p id="message" role="alert"></p>',
-        '<script src="/static/signin.js" defer></script>',
-    )
-
-
-@app.get("/", response_class=HTMLResponse)
-def index() -> str:
-    return _page(
-        "<p>Signed in. The pages are not built yet.</p>"
-        '<form method="post" action="/auth/logout"><button>Sign out</button></form>'
+        return frame(title + "<p>Sign-in is not configured.</p>")
+    return frame(
+        title + '<div id="google-button"></div><p id="message" role="alert"></p>'
+        '<script src="/static/signin.js" defer></script>'
     )
