@@ -409,3 +409,10 @@ def test_pages_are_numbered_above_and_below(client, ledger):
     assert '<span aria-current="page">Dernière (10)</span>' in last and "<span>Suivant</span>" in last
     single = client.get("/transactions", params={"q": "LIBRAIRIE"}).text
     assert "page 1 sur 1" in single
+
+
+def test_a_hidden_spinner_waits_for_the_run(client, ledger):
+    page = client.get("/transactions").text
+    form = page.split('action="/proposals/run"')[1].split("</form>")[0]
+    assert '<p class="wait" role="status" hidden><span class="spinner"' in form
+    assert ".wait" in client.get("/static/filters.js").text
