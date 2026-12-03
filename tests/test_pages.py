@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from personal_finance import service
 from personal_finance.store import connect
-from personal_finance.web import auth, pages
+from personal_finance.web import auth, french, pages
 from personal_finance.web.app import app
 
 import synth
@@ -60,15 +60,15 @@ def test_visitors_cannot_import_or_download(data):
 
 
 def test_import_then_browse(client, data):
-    assert "Nothing imported yet" in client.get("/").text
+    assert "Rien n’a encore été importé" in client.get("/").text
     r = send(client, "x.ofx", ofx_bytes(), account="main")
-    assert r.status_code == 200 and "6 new" in r.text
+    assert r.status_code == 200 and "6 nouvelles" in r.text
     r = send(client, "x.csv", csv_bytes(), profile="credit-mutuel-account", account="main")
-    assert "0 new, 4 already known" in r.text
+    assert "0 nouvelles, 4 déjà connues" in r.text
     home = client.get("/").text
-    assert "main" in home and "1324.71" in home.replace(",", ".").replace(" ", "").replace(" ", "")
+    assert "main" in home and "1\u202f324,71\u00a0€" in home
     listing = client.get("/transactions", params={"q": "streaming"}).text
-    assert "1 operations, page 1 of 1" in listing and "BOULANGERIE" not in listing
+    assert "1 opérations, page 1 sur 1" in listing and "BOULANGERIE" not in listing
     for text in (home, client.get("/transactions").text, r.text):
         assert "ACCT0000001" not in text and synth.CARD not in text
 
@@ -82,13 +82,13 @@ def test_uploaded_file_name_is_not_shown_or_stored(client, data):
 @pytest.mark.parametrize(
     "name, fields, reason",
     [
-        ("x.txt", {}, "only .ofx and .csv"),
-        ("x.csv", {"account": "main"}, "choose the CSV layout"),
-        ("x.csv", {"profile": "/etc/passwd.json", "account": "main"}, "choose the CSV layout"),
-        ("x.csv", {"profile": "credit-mutuel-account"}, "needs an account name"),
-        ("x.ofx", {"account": "a" * 41}, "at most 40"),
-        ("x.csv", {"profile": "credit-mutuel-account", "account": "main"}, "does not match"),
-        ("x.ofx", {}, "no operation found"),
+        ("x.txt", {}, "seuls les fichiers .ofx et .csv"),
+        ("x.csv", {"account": "main"}, "choisissez le format"),
+        ("x.csv", {"profile": "/etc/passwd.json", "account": "main"}, "choisissez le format"),
+        ("x.csv", {"profile": "credit-mutuel-account"}, "demande un nom de compte"),
+        ("x.ofx", {"account": "a" * 41}, "au plus 40"),
+        ("x.csv", {"profile": "credit-mutuel-account", "account": "main"}, "ne correspond pas"),
+        ("x.ofx", {}, "aucune opération trouvée"),
     ],
 )
 def test_refused_files_change_nothing(client, data, name, fields, reason):
@@ -101,7 +101,7 @@ def test_refused_files_change_nothing(client, data, name, fields, reason):
 def test_a_file_without_operations_is_not_an_import(client, data, name):
     content = synth.account_csv([]).encode("latin-1") if name.endswith("csv") else b"nothing"
     r = send(client, name, content, profile="credit-mutuel-account", account="typo")
-    assert r.status_code == 400 and "no operation found" in r.text
+    assert r.status_code == 400 and "aucune opération trouvée" in r.text
     conn = connect(data / "finance.sqlite")
     assert service.list_accounts(conn) == [] and service.last_import_date(conn) is None
 
@@ -109,7 +109,7 @@ def test_a_file_without_operations_is_not_an_import(client, data, name):
 def test_a_bad_line_rolls_the_whole_file_back(client, data):
     bad = synth.account_csv(synth.CHECKING_CSV + [("99/99/2026", "X", "-1,00", "", "", "")])
     r = send(client, "x.csv", bad.encode("latin-1"), profile="credit-mutuel-account", account="main")
-    assert r.status_code == 400 and "line 6" in r.text and count(data) == 0
+    assert r.status_code == 400 and "ligne 6" in r.text and count(data) == 0
 
 
 def test_large_bodies_are_refused(client, data):
@@ -139,14 +139,14 @@ def test_pagination_keeps_filters(client, data):
     rows = [("05/01/2026", f"ACHAT {i}", "-1,00", "Divers", "", "") for i in range(120)]
     send(client, "x.csv", synth.account_csv(rows).encode("latin-1"), profile="credit-mutuel-account", account="main")
     first = client.get("/transactions", params={"q": "ACHAT"}).text
-    assert "page 1 of 3" in first and "q=ACHAT&amp;page=2" in first
+    assert "page 1 sur 3" in first and "q=ACHAT&amp;page=2" in first
     last = client.get("/transactions", params={"q": "ACHAT", "page": "99"}).text
-    assert "page 3 of 3" in last and len(re.findall("<tr><td>", last)) == 20
+    assert "page 3 sur 3" in last and len(re.findall('<tr><td', last)) == 20
 
 
 def test_like_wildcards_are_literal(client, data):
     send(client, "x.ofx", ofx_bytes())
-    assert "0 operations" in client.get("/transactions", params={"q": "%"}).text
+    assert "0 opérations" in client.get("/transactions", params={"q": "%"}).text
 
 
 def test_export_reminder(client, data, monkeypatch):
@@ -157,7 +157,7 @@ def test_export_reminder(client, data, monkeypatch):
     conn.commit()
     assert "export-reminder.ics" not in client.get("/").text
     monkeypatch.setenv("EXPORT_REMINDER_DAYS", "7")
-    assert "10 days ago" in client.get("/").text
+    assert "il y a 10 jours" in client.get("/").text
     r = client.get("/export-reminder.ics")
     assert r.headers["content-type"].startswith("text/calendar") and "RRULE:FREQ=MONTHLY" in r.text
 
@@ -181,3 +181,46 @@ def test_closing_balance_ignores_row_order(conn):
                 (2, "2026-01-02", 1, 5), (2, "2026-01-02", 1, 50)]:
         conn.execute(insert, row)
     assert service.account_balances(conn) == {"a": (120, "2026-01-02")}
+
+
+def test_monthly_spending_skips_internal_and_income(client, data):
+    send(client, "x.csv", csv_bytes(), profile="credit-mutuel-account", account="main")
+    conn = connect(data / "finance.sqlite")
+    months = service.monthly_spending(conn)
+    assert [m for m, _ in months] == ["2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01"]
+    assert months[-1][1] == {"Loisirs": 999, "Logement": 4530}
+    assert service.category_ranking(conn) == (["Logement", "Loisirs"], {"Revenus"})
+
+
+def test_empty_ledger_has_no_chart(client, data):
+    assert "<svg" not in client.get("/").text
+
+
+def test_categories_beyond_the_hues_are_grouped(client, data):
+    rows = [("05/01/2026", f"ACHAT {i}", f"-{10 - i},00", f"Cat{i}", "", "") for i in range(8)]
+    send(client, "x.csv", synth.account_csv(rows).encode("latin-1"), profile="credit-mutuel-account", account="main")
+    home = client.get("/").text
+    assert "Cat0" in home and "Cat7" not in home and "Autres" in home
+    assert 'class="dot c0"' in client.get("/transactions", params={"category": "Cat7"}).text
+    # a filter does not repaint a category
+    assert 'class="dot c2"' in client.get("/transactions", params={"category": "Cat1"}).text
+
+
+def test_pages_obey_the_content_security_policy(client, data):
+    send(client, "x.ofx", ofx_bytes(), account="main")
+    for path in ("/", "/transactions", "/import"):
+        text = client.get(path).text
+        assert "style=" not in text and "<style" not in text and "<script" not in text
+
+
+def test_favicon_is_public_and_linked(data):
+    anonymous = TestClient(app, base_url="https://testserver")
+    assert 'href="/static/favicon.svg"' in anonymous.get("/signin").text
+    r = anonymous.get("/static/favicon.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+
+
+@pytest.mark.parametrize("text", ["line 3: invalid date or amount for profile x", "2 balance discontinuities (partial export or missing operations)",
+                                  "CSV does not match profile x: 2 expected column(s) missing"])
+def test_reader_messages_are_translated(text):
+    assert french.message(text, "?") != "?"

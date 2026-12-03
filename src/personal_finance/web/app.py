@@ -92,13 +92,13 @@ async def gate(request: Request, call_next):
     public = path in PUBLIC_PATHS or path.startswith(STATIC_PREFIX)
     response: Response
     if _from_another_origin(request):
-        response = JSONResponse({"detail": "Cross-origin request refused."}, status_code=403)
+        response = JSONResponse({"detail": "Requête d’une autre origine refusée."}, status_code=403)
     elif not (public or auth.signed_in(request)) and request.method == "GET" and path in PAGES:
         response = RedirectResponse("/signin", status_code=303)
     elif not (public or auth.signed_in(request)):
-        response = JSONResponse({"detail": "Sign in first."}, status_code=401)
+        response = JSONResponse({"detail": "Connectez-vous d’abord."}, status_code=401)
     elif _too_large(request):
-        response = JSONResponse({"detail": "Request too large or of unknown size."}, status_code=413)
+        response = JSONResponse({"detail": "Requête trop volumineuse ou de taille inconnue."}, status_code=413)
     else:
         response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
@@ -121,7 +121,7 @@ def healthz() -> JSONResponse:
 def signin() -> str:
     title = "<h1>personal-finance</h1>"
     if not auth.configured():
-        return frame(title + "<p>Sign-in is not configured.</p>")
+        return frame(title + "<p>La connexion n’est pas configurée.</p>")
     return frame(
         title + '<div id="google-button"></div><p id="message" role="alert"></p>'
         '<script src="/static/signin.js" defer></script>'

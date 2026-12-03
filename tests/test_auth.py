@@ -154,7 +154,7 @@ def test_unconfigured_site_lets_nobody_in(monkeypatch, variable):
     assert client.get("/").status_code == 303
     assert client.get("/auth/config").status_code == 503
     assert client.post("/auth/login", json={"credential": "x"}).status_code == 503
-    assert "not configured" in client.get("/signin").text
+    assert "n’est pas configurée" in client.get("/signin").text
 
 
 @pytest.mark.parametrize("headers", [

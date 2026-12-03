@@ -193,6 +193,49 @@ def aggregate(
     return [dict(r) for r in conn.execute(sql, args)]
 
 
+def category_ranking(conn: sqlite3.Connection) -> tuple[list[str], set[str]]:
+    """Over the whole ledger, internal transfers excluded: the categories that cost money,
+    biggest first, and those that bring money in. Independent of any filter, so that a
+    category keeps its place (and its colour on the site) from one view to another."""
+    rows = [r for r in aggregate(conn, by="category") if r["key"] != "(none)"]  # smallest total first
+    return [r["key"] for r in rows if r["total_cents"] < 0], {r["key"] for r in rows if r["total_cents"] > 0}
+
+
+def monthly_spending(conn: sqlite3.Connection, months: int = 6) -> list[tuple[str, dict[str | None, int]]]:
+    """Debits per calendar month and category, as positive cents, internal transfers
+    excluded. The `months` months ending with the latest one that has a debit, oldest
+    first, empty months included; nothing when there is no debit."""
+    last = conn.execute(
+        "SELECT MAX(substr(date, 1, 7)) FROM transactions WHERE amount_cents < 0 AND is_internal = 0"
+    ).fetchone()[0]
+    if last is None:
+        return []
+    end = int(last[:4]) * 12 + int(last[5:]) - 1
+    result: dict[str, dict[str | None, int]] = {
+        f"{n // 12:04d}-{n % 12 + 1:02d}": {} for n in range(end - months + 1, end + 1)
+    }
+    rows = conn.execute(
+        """SELECT substr(date, 1, 7) AS month, category, -SUM(amount_cents) AS cents
+           FROM transactions WHERE amount_cents < 0 AND is_internal = 0 AND substr(date, 1, 7) >= ?
+           GROUP BY month, category""",
+        (min(result),),
+    )
+    for r in rows:
+        if r["month"] in result:
+            result[r["month"]][r["category"]] = r["cents"]
+    return list(result.items())
+
+
+def latest_month_totals(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:
+    """Per account label: its latest month with operations and the sum of that month."""
+    rows = conn.execute(
+        """SELECT a.label, substr(t.date, 1, 7) AS month, SUM(t.amount_cents) AS cents
+           FROM transactions t JOIN accounts a ON a.id = t.account_id
+           WHERE t.is_internal = 0 GROUP BY a.id, month ORDER BY month"""
+    )
+    return {r["label"]: (r["month"], r["cents"]) for r in rows}
+
+
 def set_category(
     conn: sqlite3.Connection, transaction_id: int, category: str, subcategory: str | None = None
 ) -> None:

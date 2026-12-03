@@ -103,23 +103,23 @@ def _verified_email(credential: str, nonce: str) -> str:
         # Checks the signature, the expiry, the issuer and the audience.
         claims = id_token.verify_oauth2_token(credential, requests.Request(), client_id())
     except exceptions.TransportError as error:
-        raise HTTPException(503, "Google is unreachable, try again.") from error
+        raise HTTPException(503, "Google est injoignable, réessayez.") from error
     except (ValueError, exceptions.GoogleAuthError) as error:
-        raise HTTPException(401, "Invalid Google sign-in.") from error
+        raise HTTPException(401, "Connexion Google invalide.") from error
     if claims.get("nonce") != nonce:
-        raise HTTPException(401, "Invalid Google sign-in.")
+        raise HTTPException(401, "Connexion Google invalide.")
     email = str(claims.get("email", "")).lower()
     # Google is authoritative only for Gmail and the domains it hosts ("hd" claim).
     hosted = email.endswith("@gmail.com") or bool(claims.get("hd"))
     if claims.get("email_verified") is not True or not hosted:
-        raise HTTPException(403, "This account is not allowed.")
+        raise HTTPException(403, "Ce compte n’est pas autorisé.")
     return email
 
 
 @router.get("/config")
 def sign_in_config(request: Request, response: Response) -> dict[str, str]:
     if not configured():
-        raise HTTPException(503, "Sign-in is not configured.")
+        raise HTTPException(503, "La connexion n’est pas configurée.")
     # Kept while valid, so that a second tab does not spoil the first.
     nonce = _signed(request.cookies.get(NONCE_COOKIE), "nonce", NONCE_SECONDS)
     nonce = nonce or secrets.token_urlsafe(24)
@@ -130,16 +130,16 @@ def sign_in_config(request: Request, response: Response) -> dict[str, str]:
 @router.post("/login", status_code=204)
 def login(body: Credential, request: Request, response: Response) -> None:
     if not configured():
-        raise HTTPException(503, "Sign-in is not configured.")
+        raise HTTPException(503, "La connexion n’est pas configurée.")
     # A form posted by another site cannot send this type without a CORS preflight.
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
-        raise HTTPException(415, "Send JSON.")
+        raise HTTPException(415, "Envoyez du JSON.")
     nonce = _signed(request.cookies.get(NONCE_COOKIE), "nonce", NONCE_SECONDS)
     if not nonce:
-        raise HTTPException(401, "The sign-in page has expired, reload it.")
+        raise HTTPException(401, "La page de connexion a expiré, rechargez-la.")
     email = _verified_email(body.credential, nonce)
     if email != allowed_email():
-        raise HTTPException(403, "This account is not allowed.")
+        raise HTTPException(403, "Ce compte n’est pas autorisé.")
     _set_cookie(response, SESSION_COOKIE, email, "session", SESSION_SECONDS)
     _delete_cookie(response, NONCE_COOKIE)  # one nonce, one session
 

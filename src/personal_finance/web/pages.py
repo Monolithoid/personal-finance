@@ -19,9 +19,10 @@ from fastapi import APIRouter, File, Form, Query, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
 from .. import service
-from ..money import format_cents
 from ..readers.csv_profile import list_profiles
 from ..store import connect
+from .categories import Palette, spending_charts
+from .french import KINDS, PROFILES, day, euros, message, month
 from .layout import page
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
@@ -43,20 +44,39 @@ def reminder_days() -> int:
 def _reminder(conn: sqlite3.Connection) -> str:
     age = service.days_since_import(conn)
     if age is None:
-        return '<p class="notice">Nothing imported yet. <a href="/import">Import an export</a>.</p>'
-    last = service.last_import_date(conn).isoformat()
+        return '<p class="alert">Rien n’a encore été importé. <a href="/import">Importer un export</a>.</p>'
+    last = day(service.last_import_date(conn).isoformat())
     if age <= reminder_days():
-        return f"<p>Last import: {last}.</p>"
+        return f'<p class="muted">Dernier import : {last}.</p>'
     return (
-        f'<p class="alert" role="alert">Last import: {last}, {age} days ago. '
-        'Download new exports from your bank, then <a href="/import">import them</a>. '
-        '<a href="/export-reminder.ics">Add a monthly reminder to your calendar</a>.</p>'
+        f'<p class="alert" role="alert"><strong>Export en retard.</strong> Dernier import il y a {age} jours, le {last}. '
+        'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/import">importez-les</a>. '
+        '<a href="/export-reminder.ics">Ajouter un rappel mensuel à l’agenda</a>.</p>'
     )
 
 
-def _amount(cents: int) -> str:
-    sign = "neg" if cents < 0 else "pos"
-    return f'<td class="amount {sign}">{escape(format_cents(cents))}</td>'
+def _card(account: dict, balances: dict, totals: dict) -> str:
+    label = account["label"]
+    kind = KINDS.get(account["kind"], account["kind"])
+    if account["parent"]:
+        kind = f'{kind} de {account["parent"]}'
+    count = f'{account["transactions"]} opérations'
+    if account["last_date"]:
+        count += f', la dernière le {day(account["last_date"])}'
+    if label in balances:
+        cents, on = balances[label]
+        figure, note = euros(cents), f"solde exporté au {day(on)}"
+    elif account["kind"] == "card" and label in totals:
+        on, cents = totals[label]
+        figure, note = euros(cents), f"total des opérations, {month(on)}"
+    else:
+        figure, note = "–", "aucun solde dans les exports"
+    link = f'/transactions?{urlencode({"account": label})}'
+    return (
+        f'<a class="panel card" href="{escape(link)}"><span class="head"><strong>{escape(label)}</strong>'
+        f'<span>{escape(kind)}</span></span><span class="figure">{figure}</span>'
+        f"<small>{escape(note)} · {escape(count)}</small></a>"
+    )
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -65,29 +85,15 @@ def accounts() -> str:
         reminder = _reminder(conn)
         rows = service.list_accounts(conn)
         balances = service.account_balances(conn)
-    lines = []
-    for a in rows:
-        label = a["label"]
-        link = f'/transactions?{urlencode({"account": label})}'
-        kind = f'card of {a["parent"]}' if a["parent"] else a["kind"]
-        if label in balances:
-            cents, day = balances[label]
-            balance = f'<td class="amount">{escape(format_cents(cents))} <small>on {escape(day)}</small></td>'
-        else:
-            balance = '<td class="amount">–</td>'
-        lines.append(
-            f'<tr><td><a href="{escape(link)}">{escape(label)}</a></td><td>{escape(kind)}</td>'
-            f'<td class="amount">{a["transactions"]}</td>'
-            f'<td>{escape(a["last_date"] or "–")}</td>{balance}</tr>'
-        )
-    table = (
-        '<div class="scroll"><table><thead><tr><th>Account</th><th>Kind</th><th>Operations</th>'
-        "<th>Latest operation</th><th>Last exported balance</th></tr></thead>"
-        f'<tbody>{"".join(lines)}</tbody></table></div>'
-        if lines
-        else "<p>No account yet.</p>"
+        totals = service.latest_month_totals(conn)
+        palette = Palette(*service.category_ranking(conn))
+        months = service.monthly_spending(conn)
+    cards = (
+        f'<div class="cards">{"".join(_card(a, balances, totals) for a in rows)}</div>'
+        if rows
+        else "<p>Aucun compte pour l’instant.</p>"
     )
-    return page("Accounts", reminder + table)
+    return page("Comptes", reminder + cards + spending_charts(months, palette), "/")
 
 
 def _day(value: str) -> str | None:
@@ -98,12 +104,27 @@ def _day(value: str) -> str | None:
         return None
 
 
-def _options(values: list[str], selected: str, empty: str) -> str:
+def _options(values: list[str], selected: str, empty: str, names: dict[str, str] | None = None) -> str:
     out = [f'<option value="">{escape(empty)}</option>']
     for v in values:
         mark = " selected" if v == selected else ""
-        out.append(f'<option value="{escape(v)}"{mark}>{escape(v)}</option>')
+        out.append(f'<option value="{escape(v)}"{mark}>{escape((names or {}).get(v, v))}</option>')
     return "".join(out)
+
+
+def _row(t: dict, palette: Palette) -> str:
+    if t["category"]:
+        text = " / ".join(filter(None, (t["category"], t["subcategory"])))
+        category = f'<span class="pill">{palette.dot(t["category"])}{escape(text)}</span>'
+    else:
+        category = "–"
+    internal = " <small>(interne, hors dépenses)</small>" if t["is_internal"] else ""
+    tone = "internal" if t["is_internal"] else "pos" if t["amount_cents"] > 0 else "neg"
+    return (
+        f'<tr><td class="nowrap">{escape(day(t["date"]))}</td><td>{escape(t["account"])}</td>'
+        f'<td>{escape(t["label"])}{internal}</td><td>{category}</td>'
+        f'<td class="amount {tone}">{euros(t["amount_cents"], plus=True)}</td></tr>'
+    )
 
 
 @router.get("/transactions", response_class=HTMLResponse)
@@ -120,6 +141,7 @@ def transactions(
     with closing(connect()) as conn:
         labels = [a["label"] for a in service.list_accounts(conn)]
         categories = service.list_categories(conn)
+        palette = Palette(*service.category_ranking(conn))
         total = service.count_transactions(conn, **filters)
         pages = max(1, -(-total // PAGE_SIZE))
         number = min(max(int(number_), 1), pages) if number_.isdecimal() and len(number_) < 10 else 1
@@ -127,28 +149,20 @@ def transactions(
             conn, **filters, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE
         )
     form = (
-        '<form class="filters" method="get" action="/transactions">'
-        f'<label>Account <select name="account">{_options(labels, account, "all")}</select></label>'
-        f'<label>Category <select name="category">{_options(categories, category, "all")}</select></label>'
-        f'<label>From <input type="date" name="since" value="{escape(filters["since"] or "")}"></label>'
-        f'<label>To <input type="date" name="until" value="{escape(filters["until"] or "")}"></label>'
-        f'<label>Label contains <input type="search" name="q" value="{escape(q)}"></label>'
-        "<button>Filter</button></form>"
+        '<form class="panel filters" method="get" action="/transactions">'
+        f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
+        f'<label>Catégorie <select name="category">{_options(categories, category, "toutes")}</select></label>'
+        f'<label>Du <input type="date" name="since" value="{escape(filters["since"] or "")}"></label>'
+        f'<label>Au <input type="date" name="until" value="{escape(filters["until"] or "")}"></label>'
+        f'<label>Libellé contient <input type="search" name="q" value="{escape(q)}"></label>'
+        '<button class="primary">Filtrer</button></form>'
     )
-    lines = []
-    for t in rows:
-        category_text = " / ".join(filter(None, (t["category"], t["subcategory"]))) or "–"
-        internal = " <small>(internal, not spending)</small>" if t["is_internal"] else ""
-        lines.append(
-            f'<tr><td>{escape(t["date"])}</td><td>{escape(t["account"])}</td>'
-            f'<td>{escape(t["label"])}{internal}</td><td>{escape(category_text)}</td>'
-            f'{_amount(t["amount_cents"])}</tr>'
-        )
+    lines = "".join(_row(t, palette) for t in rows)
     table = (
-        '<div class="scroll"><table><thead><tr><th>Date</th><th>Account</th><th>Label</th>'
-        f'<th>Category</th><th>Amount</th></tr></thead><tbody>{"".join(lines)}</tbody></table></div>'
+        '<div class="panel scroll"><table><thead><tr><th>Date</th><th>Compte</th><th>Libellé</th>'
+        f'<th>Catégorie</th><th class="amount">Montant</th></tr></thead><tbody>{lines}</tbody></table></div>'
         if lines
-        else "<p>No operation matches.</p>"
+        else "<p>Aucune opération ne correspond.</p>"
     )
     query = {"account": account, "category": category, "since": since, "until": until, "q": q}
     query = {k: v for k, v in query.items() if v}
@@ -156,34 +170,37 @@ def transactions(
     def link(n: int, text: str) -> str:
         return f'<a href="/transactions?{escape(urlencode({**query, "page": n}))}">{text}</a>'
 
-    nav = [f"{total} operations, page {number} of {pages}"]
+    nav = []
     if number > 1:
-        nav.append(link(number - 1, "Newer"))
+        nav.append(link(number - 1, "Plus récentes"))
     if number < pages:
-        nav.append(link(number + 1, "Older"))
-    return page("Transactions", f'{form}{table}<p class="pager">{" · ".join(nav)}</p>')
+        nav.append(link(number + 1, "Plus anciennes"))
+    pager = f'<p class="pager"><span>{total} opérations, page {number} sur {pages}</span><span>{" · ".join(nav)}</span></p>'
+    return page("Opérations", f"{form}{table}{pager}", "/transactions")
 
 
-def _import_page(message: str = "", status: int = 200) -> HTMLResponse:
+def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
     with closing(connect()) as conn:
         labels = [a["label"] for a in service.list_accounts(conn) if not a["parent"]]
     suggestions = "".join(f'<option value="{escape(v)}">' for v in labels)
-    profiles = _options(list_profiles(), "", "none (OFX file)")
+    profiles = _options(list_profiles(), "", "aucun (fichier OFX)", PROFILES)
     body = (
-        f"{message}"
-        '<form class="stack" method="post" action="/import" enctype="multipart/form-data">'
-        f'<label>File (OFX or CSV, {MAX_FILE_BYTES // (1024 * 1024)} MB at most) '
+        f"{notice}"
+        '<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">'
+        f'<label>Fichier (OFX ou CSV, {MAX_FILE_BYTES // (1024 * 1024)} Mo au maximum) '
         '<input type="file" name="file" accept=".ofx,.csv" required></label>'
-        f'<label>CSV layout <select name="profile">{profiles}</select></label>'
-        '<label>Account name (required for CSV; never an account number) '
+        f'<label>Format du CSV <select name="profile">{profiles}</select></label>'
+        '<label>Nom du compte (obligatoire en CSV ; jamais un numéro de compte) '
         f'<input name="account" list="accounts" maxlength="40"></label><datalist id="accounts">{suggestions}</datalist>'
-        "<button>Import</button></form>"
+        '<button class="primary">Importer</button></form>'
     )
-    return HTMLResponse(page("Import", body), status_code=status)
+    return HTMLResponse(page("Import", body, "/import"), status_code=status)
 
 
 def _refused(reason: str, status: int = 400) -> HTMLResponse:
-    return _import_page(f'<p class="alert" role="alert">Nothing imported: {escape(reason)}.</p>', status)
+    return _import_page(
+        f'<p class="alert refused" role="alert"><strong>Rien n’a été importé :</strong> {escape(reason)}.</p>', status
+    )
 
 
 @router.get("/import", response_class=HTMLResponse)
@@ -199,18 +216,18 @@ def import_upload(
     # account number, so it is never stored, shown or logged.
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in (".ofx", ".csv"):
-        return _refused("only .ofx and .csv files are accepted")
+        return _refused("seuls les fichiers .ofx et .csv sont acceptés")
     account = account.strip()
     if len(account) > 40 or not account.isprintable():
-        return _refused("the account name must be at most 40 printable characters")
+        return _refused("le nom du compte doit faire au plus 40 caractères affichables")
     if suffix == ".csv":
         if profile not in list_profiles():  # never a path chosen by the client
-            return _refused("choose the CSV layout")
+            return _refused("choisissez le format du CSV")
         if not account:
-            return _refused("a CSV file needs an account name")
+            return _refused("un fichier CSV demande un nom de compte")
     content = file.file.read(MAX_FILE_BYTES + 1)
     if len(content) > MAX_FILE_BYTES:
-        return _refused("the file is too large", 413)
+        return _refused("le fichier est trop volumineux", 413)
     try:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / f"upload{suffix}"
@@ -220,18 +237,18 @@ def import_upload(
                     conn, path, profile=profile if suffix == ".csv" else None, account=account or None
                 )
     except UnicodeError:
-        return _refused("the file encoding does not match this layout")
+        return _refused("l’encodage du fichier ne correspond pas à ce format")
     except ValueError as error:  # messages of our own readers: no path, no reference
-        return _refused(str(error))
+        return _refused(message(str(error)))
     except Exception:  # noqa: BLE001 - details could hold a path or a reference
-        return _refused("the file could not be imported")
-    warnings = "".join(f"<li>{escape(w)}</li>" for w in result.warnings)
-    message = (
-        f'<p class="notice" role="status">Imported: {result.inserted} new, {result.merged} already known, '
-        f'{result.internal} internal. <a href="/transactions">See the transactions</a>.</p>'
+        return _refused("le fichier n’a pas pu être importé")
+    warnings = "".join(f"<li>{escape(message(w, 'avertissement à la lecture du fichier'))}</li>" for w in result.warnings)
+    notice = (
+        f'<p class="notice" role="status"><strong>Import réussi.</strong> {result.inserted} nouvelles, {result.merged} déjà connues, '
+        f'{result.internal} internes. <a href="/transactions">Voir les opérations</a>.</p>'
         + (f'<ul class="alert">{warnings}</ul>' if warnings else "")
     )
-    return _import_page(message)
+    return _import_page(notice)
 
 
 def reminder_calendar(today: date, stamp: datetime) -> str:
@@ -247,7 +264,7 @@ def reminder_calendar(today: date, stamp: datetime) -> str:
         f"DTSTAMP:{stamp:%Y%m%dT%H%M%SZ}",
         f"DTSTART;VALUE=DATE:{start:%Y%m%d}",
         "RRULE:FREQ=MONTHLY",
-        "SUMMARY:Download the bank exports and import them",
+        "SUMMARY:Télécharger les exports bancaires et les importer",
         "TRANSP:TRANSPARENT",
         "END:VEVENT",
         "END:VCALENDAR",

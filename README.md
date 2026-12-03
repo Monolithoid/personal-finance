@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder), deployment image. Planned: a polished interface, automatic
+file import, export reminder, dark interface in French), deployment image. Planned: automatic
 categorisation with an LLM, reports, tax-return preparation.
 
 ## Quick start
@@ -66,12 +66,18 @@ data folder (`session.key`). Signing out forgets the cookie in that browser; del
 
 ## Pages
 
-- **Accounts**: operations per account and the last balance found in an export.
-- **Transactions**: filter by account (its cards included), category, dates or label.
+The site is in French (code and documentation stay in English).
+
+- **Comptes**: one card per account (last balance found in an export; for a card, the total
+  of its latest month), spending of the last six months and of the latest one by category.
+  Spending means every debit except internal transfers; moves to savings count if present.
+- **Opérations**: filter by account (its cards included), category, dates or label.
 - **Import**: send an OFX file, or a CSV file with its layout and account name (5 MB at
   most). A refused file changes nothing; the file and its name are not kept.
 - When the last import is too old, the accounts page says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
+- Colours: the five categories that cost the most over the whole ledger get one each, the
+  others share "Autres"; the name is always written next to the colour.
 
 ## How the import works
 
