@@ -190,17 +190,6 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
     )
 
 
-def _profile_form(text: str, open_: bool) -> str:
-    return (
-        f'<details class="panel"{" open" if open_ else ""}><summary>Mon profil (contexte donné au LLM)</summary>'
-        '<form class="run" method="post" action="/profile">'
-        '<p class="muted">Décrivez ce qui aide à comprendre vos dépenses : enfants, voiture, magasins habituels, '
-        "logement, loisirs… Ce texte est envoyé à OpenAI à chaque demande : n’y mettez rien que vous ne voulez pas transmettre.</p>"
-        f'<label>Mon profil <textarea name="profile" rows="8" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
-        '<p><button class="primary">Enregistrer le profil</button></p></form></details>'
-    )
-
-
 def _pager(number: int, pages: int, total: int, link) -> str:
     """Précédent | 1 | … | 4 | 5 | 6 | … | Dernière | Suivant"""
     shown = sorted({1, pages, *range(max(1, number - 2), min(pages, number + 2) + 1)})
@@ -223,7 +212,7 @@ def _pager(number: int, pages: int, total: int, link) -> str:
 
 def _list_page(
     query: dict[str, str], *, notice: str = "", status: int = 200,
-    selected: set[str] | None = None, again: bool = False, run_open: bool = False, profile_open: bool = False,
+    selected: set[str] | None = None, again: bool = False, run_open: bool = False,
 ) -> HTMLResponse:
     """The operations, filtered by `query`, with what the LLM or the rules think of them."""
     account, category, q = query.get("account", ""), query.get("category", ""), query.get("q", "")
@@ -252,7 +241,6 @@ def _list_page(
         opinions = {p["id"]: p for p in categorize.compared(conn, PAGE_SIZE, [t["id"] for t in rows])}
         waiting = categorize.count_pending(conn)
         choices = categorize.checkable(conn)
-        profile = service.get_profile(conn)
     form = (
         '<form class="panel filters" method="get" action="/transactions">'
         f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
@@ -287,7 +275,7 @@ def _list_page(
     pager = _pager(number, pages, total, link)
     run = _run_form(choices, selected, again, run_open)
     script = '<script src="/static/filters.js" defer></script>'
-    body = f"{notice}{_profile_form(profile, profile_open)}{run}{form}{pager}{table}{pager}{script}"
+    body = f"{notice}{run}{form}{pager}{table}{pager}{script}"
     return HTMLResponse(page("Opérations", body, "/transactions"), status_code=status)
 
 
@@ -297,9 +285,7 @@ def transactions(
     number_: str = Query("", alias="page"), did: str = "", done: str = "",
 ) -> HTMLResponse:
     notice = ""
-    if did == "profile":
-        notice = '<p class="notice toast" role="status">Profil enregistré.</p>'
-    elif did in DECISIONS and done.isdecimal() and len(done) < 10:
+    if did in DECISIONS and done.isdecimal() and len(done) < 10:
         notice = f'<p class="notice toast" role="status">{int(done)} propositions {DECISIONS[did]}.</p>'
     query = {"account": account, "category": category, "since": since, "until": until, "q": q,
              "opinion": opinion, "page": number_}
@@ -388,19 +374,6 @@ def save_category(
     return RedirectResponse(f"/transactions?{back}", status_code=303)
 
 
-@router.post("/profile")
-def save_profile(profile: str = Form("")) -> Response:
-    with closing(connect()) as conn:
-        try:
-            service.set_profile(conn, profile)
-        except ValueError:
-            return _list_page(
-                {}, notice=f'<p class="alert refused" role="alert">Profil non enregistré : {service.MAX_PROFILE} '
-                "caractères affichables au maximum.</p>", status=400, profile_open=True,
-            )
-    return RedirectResponse("/transactions?did=profile", status_code=303)
-
-
 @router.get("/proposals")
 def proposals() -> Response:
     """The review page of earlier versions: opinions now show in the operations list."""
@@ -458,6 +431,41 @@ def decide(
         done = (categorize.accept if action == "accept" else categorize.reject)(conn, chosen)
     result = urlencode({"did": action, "done": done})
     return RedirectResponse(f"/transactions?{back}&{result}", status_code=303)
+
+
+def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
+    if text is None:
+        with closing(connect()) as conn:
+            text = service.get_profile(conn)
+    body = (
+        f"{notice}"
+        '<form class="panel run" method="post" action="/profile">'
+        "<p>Décrivez ce qui aide à comprendre vos dépenses : foyer et enfants, voiture, magasins des courses, "
+        "logement, loisirs, abonnements, ou vos propres règles de classement.</p>"
+        '<p class="muted">Ce texte reste dans votre base privée, mais il est envoyé à OpenAI à chaque demande d’avis : '
+        "n’y mettez rien que vous ne voulez pas transmettre.</p>"
+        f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
+        '<p><button class="primary">Enregistrer</button></p></form>'
+    )
+    return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
+
+
+@router.get("/profile", response_class=HTMLResponse)
+def profile_form(saved: str = "") -> HTMLResponse:
+    return _profile_page('<p class="notice" role="status">Profil enregistré.</p>' if saved else "")
+
+
+@router.post("/profile")
+def save_profile(profile: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        try:
+            service.set_profile(conn, profile)
+        except ValueError:  # what was typed is shown again, not lost
+            return _profile_page(
+                f'<p class="alert refused" role="alert">Profil non enregistré : {service.MAX_PROFILE} '
+                "caractères affichables au maximum.</p>", 400, profile
+            )
+    return RedirectResponse("/profile?saved=1", status_code=303)
 
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
