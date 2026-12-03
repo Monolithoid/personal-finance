@@ -286,5 +286,13 @@ def set_category(
                AND category_source IS NOT 'manuel'""",
             (category, subcategory, transaction_id, transaction_id),
         ).rowcount
+    # a choice made by hand closes what was proposed for these operations
+    conn.execute(
+        """DELETE FROM proposals WHERE transaction_id IN (SELECT id FROM transactions
+           WHERE id = ? OR (? AND category_source = 'manuel'
+                            AND label = (SELECT label FROM transactions WHERE id = ?)
+                            AND category = ? AND subcategory IS ?))""",
+        (transaction_id, same_label, transaction_id, category, subcategory),
+    )
     conn.commit()
     return changed

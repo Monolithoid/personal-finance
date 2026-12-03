@@ -34,7 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--since")
     p.add_argument("--until")
 
-    sub.add_parser("categorize", help="propose categories (rules, then the LLM if LLM_API_KEY is set)")
+    p = sub.add_parser("categorize", help="propose categories (rules, then the LLM if LLM_API_KEY is set)")
+    p.add_argument("--category", action="append", help=f"category to check, repeatable ('{service.NO_CATEGORY}': without one)")
+    p.add_argument("--again", action="store_true", help="also operations already confirmed or rejected")
 
     p = sub.add_parser("evaluate", help="measure rules and LLM on operations already categorised")
     p.add_argument("--sample", type=int, default=200, help="operations hidden then guessed")
@@ -54,8 +56,14 @@ def main(argv: list[str] | None = None) -> int:
                 parent = f" (card of {a['parent']})" if a["parent"] else ""
                 print(f"{a['label']}{parent}: {a['transactions']} operations, {a['first_date']} .. {a['last_date']}")
         elif args.cmd == "categorize":
-            counts = categorize.propose(conn, llm.OpenAI() if llm.configured() else None)
-            print(f"proposed by rules {counts['regle']}, by the LLM {counts['llm']}, left {counts['left']}")
+            counts = categorize.propose(
+                conn, llm.OpenAI() if llm.configured() else None,
+                categories=set(args.category) if args.category else None, again=args.again,
+            )
+            print(
+                f"examined {counts['targets']}: proposed by rules {counts['regle']}, by the LLM {counts['llm']}, "
+                f"confirmed {counts['confirmed']}, left {counts['left']}"
+            )
         elif args.cmd == "evaluate":
             client = None if args.no_llm or not llm.configured() else llm.OpenAI()
             if client is None:
