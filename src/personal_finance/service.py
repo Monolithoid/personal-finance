@@ -94,9 +94,12 @@ def account_balances(conn: sqlite3.Connection) -> dict[str, tuple[int, str]]:
 
 
 def _filters(
-    account: str | None, since: str | None, until: str | None, category: str | None, text: str | None
+    account: str | None, since: str | None, until: str | None, category: str | None, text: str | None,
+    waiting: bool = False,
 ) -> tuple[str, list]:
     sql, args = "", []
+    if waiting:  # a proposal is waiting for the owner's decision
+        sql += " AND t.is_internal = 0 AND t.id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)"
     if account:
         sql += " AND (a.label = ? OR a.parent_id = (SELECT id FROM accounts WHERE label = ?))"
         args += [account, account]
@@ -126,11 +129,12 @@ def list_transactions(
     until: str | None = None,
     category: str | None = None,
     text: str | None = None,
+    waiting: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> list[dict]:
     """Newest first. `account` includes the cards attached to it."""
-    where, args = _filters(account, since, until, category, text)
+    where, args = _filters(account, since, until, category, text, waiting)
     sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category, t.subcategory,
                      t.category_source, t.is_internal, a.label AS account
               FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE 1 = 1{where}
@@ -146,8 +150,9 @@ def count_transactions(
     until: str | None = None,
     category: str | None = None,
     text: str | None = None,
+    waiting: bool = False,
 ) -> int:
-    where, args = _filters(account, since, until, category, text)
+    where, args = _filters(account, since, until, category, text, waiting)
     sql = f"SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE 1 = 1{where}"
     return conn.execute(sql, args).fetchone()[0]
 
