@@ -90,7 +90,8 @@ select: by default the operations without one and those the bank left to categor
 catégoriser", which is never learnt from nor evaluated against). Categories set by hand can
 be checked too.
 
-The list shows the current category ("Moi") beside the guess. Agreements are only recorded;
+The list shows the current category ("Moi") beside the guess; the
+"Avis" filter keeps the lines to correct, or only the disagreements. Agreements are only recorded;
 disagreements are in red and never ticked in advance. An existing category is judged by the
 LLM alone, which is not shown it. Where there is none, rules learnt from the other
 operations come first (a choice made by hand outweighs the bank's), then an OpenAI model

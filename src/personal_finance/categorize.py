@@ -309,6 +309,11 @@ def compared(conn: sqlite3.Connection, limit: int = 50, ids: list[int] | None = 
     return rows
 
 
+def differing_ids(conn: sqlite3.Connection) -> list[int]:
+    """Operations whose waiting proposal disagrees with a real category."""
+    return [r["id"] for r in compared(conn, -1) if r["differs"]]  # -1: no limit
+
+
 def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
     """Only the proposals waiting for the owner."""
     return [r for r in compared(conn, limit) if r["waiting"]]

@@ -209,6 +209,9 @@ def _list_page(
         labels = [a["label"] for a in service.list_accounts(conn)]
         categories = service.list_categories(conn)
         palette = Palette(*service.category_ranking(conn))
+        differing = categorize.differing_ids(conn)
+        if opinion == "differs":
+            filters["only"] = differing
         total = service.count_transactions(conn, **filters)
         pages = max(1, -(-total // PAGE_SIZE))
         number = min(max(int(number_), 1), pages) if number_.isdecimal() and len(number_) < 10 else 1
@@ -222,7 +225,7 @@ def _list_page(
         '<form class="panel filters" method="get" action="/transactions">'
         f'<label>Compte <select name="account">{_options(labels, account, "tous")}</select></label>'
         f'<label>Catégorie <select name="category">{_options([service.NO_CATEGORY, *categories], category, "toutes", {service.NO_CATEGORY: "sans catégorie"})}</select></label>'
-        f'<label>Avis <select name="opinion">{_options(["waiting"], opinion, "tous", {"waiting": f"à décider ({waiting})"})}</select></label>'
+        f'<label>Avis <select name="opinion">{_options(["waiting", "differs"], opinion, "tous", {"waiting": f"à corriger ({waiting})", "differs": f"en désaccord, en rouge ({len(differing)})"})}</select></label>'
         f'<label>Du <input type="date" name="since" value="{escape(filters["since"] or "")}"></label>'
         f'<label>Au <input type="date" name="until" value="{escape(filters["until"] or "")}"></label>'
         f'<label>Libellé contient <input type="search" name="q" value="{escape(q)}"></label>'
