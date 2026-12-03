@@ -4,7 +4,7 @@
   const message = document.getElementById("message");
   const fail = (text) => { message.textContent = text; };
   const detail = async (response) =>
-    (await response.json().catch(() => ({}))).detail || "Sign-in failed.";
+    (await response.json().catch(() => ({}))).detail || "La connexion a échoué.";
 
   const response = await fetch("/auth/config");
   if (!response.ok) return fail(await detail(response));
@@ -12,7 +12,7 @@
 
   const script = document.createElement("script");
   script.src = "https://accounts.google.com/gsi/client";
-  script.onerror = () => fail("Google is unreachable, reload the page.");
+  script.onerror = () => fail("Google est injoignable, rechargez la page.");
   script.onload = () => {
     google.accounts.id.initialize({
       client_id,
@@ -29,6 +29,7 @@
     });
     google.accounts.id.renderButton(document.getElementById("google-button"), {
       theme: "filled_black",
+      locale: "fr",
     });
   };
   document.head.append(script);

@@ -4,22 +4,32 @@ from __future__ import annotations
 
 from html import escape
 
-NAV = (
-    '<nav><a href="/">Accounts</a><a href="/transactions">Transactions</a><a href="/import">Import</a>'
-    '<form method="post" action="/auth/logout"><button>Sign out</button></form></nav>'
-)
+LINKS = (("/", "Comptes"), ("/transactions", "Opérations"), ("/import", "Import"))
+STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</div>"
+
+
+def _nav(current: str) -> str:
+    mark = ' aria-current="page"'
+    links = "".join(
+        f'<a href="{path}"{mark if path == current else ""}>{name}</a>' for path, name in LINKS
+    )
+    return (
+        f'<header><strong>personal-finance</strong><nav>{links}</nav>'
+        '<form method="post" action="/auth/logout"><button>Se déconnecter</button></form></header>'
+    )
 
 
 def frame(content: str, title: str = "personal-finance") -> str:
     return (
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<!doctype html><html lang="fr"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title>"
+        '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">'
         '<link rel="stylesheet" href="/static/site.css">'
-        f"<body>{content}</body></html>"
+        f'<body>{STRIPE}<div class="wrap">{content}</div></body></html>'
     )
 
 
-def page(title: str, body: str) -> str:
+def page(title: str, body: str, current: str) -> str:
     """A page of the signed-in owner, with the navigation."""
-    return frame(f"{NAV}<h1>{escape(title)}</h1>{body}", f"{title} · personal-finance")
+    return frame(f"{_nav(current)}<main><h1>{escape(title)}</h1>{body}</main>", f"{title} · personal-finance")
