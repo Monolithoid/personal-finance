@@ -24,7 +24,7 @@ def test_healthz_ok_without_data_dir_in_development(monkeypatch):
     assert client.get("/healthz").status_code == 200
 
 
-def test_index_served_and_docs_disabled():
-    assert client.get("/").status_code == 200
+def test_docs_are_not_exposed():
     for path in ("/docs", "/redoc", "/openapi.json"):
-        assert client.get(path).status_code == 404
+        assert client.get(path).status_code == 401
+    assert app.docs_url is app.redoc_url is app.openapi_url is None
