@@ -5,6 +5,8 @@
 #   GOOGLE_CLIENT_ID    OAuth client ID of the site (public value, no client secret is used)
 #   ALLOWED_EMAIL       the only Google account that may sign in. Without both, nobody gets in
 #   EXPORT_REMINDER_DAYS optional, days without an import before the site asks for one (35)
+#   LLM_API_KEY         optional, OpenAI key (secret). Without it, only local rules propose
+#   LLM_MODEL           optional, default gpt-6-luna
 #   IMAGE_TAG           optional, default latest (pin sha-<commit> to make rollbacks traceable)
 #   PUID/PGID           optional, owner of DATA_DIR (default 1000:1000)
 #   FORWARDED_ALLOW_IPS optional, address(es) of the reverse proxy whose X-Forwarded-*
@@ -19,6 +21,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       ALLOWED_EMAIL: ${ALLOWED_EMAIL:-}
       EXPORT_REMINDER_DAYS: ${EXPORT_REMINDER_DAYS:-35}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ${DATA_DIR}:/data

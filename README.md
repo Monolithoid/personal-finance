@@ -11,8 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), deployment image. Planned: automatic
-categorisation with an LLM, reports, tax-return preparation.
+file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Planned: reports, tax-return preparation.
 
 ## Quick start
 
@@ -44,6 +43,8 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 | `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
 | `ALLOWED_EMAIL` | the only Google account (Gmail or Workspace) allowed in. If it or the client ID is missing, nobody gets in |
 | `EXPORT_REMINDER_DAYS` | optional, default 35: days without an import before the site asks for a new export |
+| `LLM_API_KEY` | optional OpenAI API key (secret, billed per use). Without it only local rules propose categories |
+| `LLM_MODEL` | optional, default `gpt-6-luna` |
 | `IMAGE_TAG` | optional, default `latest`; pin `sha-<commit>` to make rollbacks traceable |
 | `PUID` / `PGID` | optional owner of `DATA_DIR` (default 1000:1000) |
 | `FORWARDED_ALLOW_IPS` | optional address(es) of the reverse proxy whose `X-Forwarded-*` headers are trusted (default `127.0.0.1`: none) |
@@ -80,6 +81,25 @@ The site is in French (code and documentation stay in English).
   event (`.ics` file, nothing is sent anywhere).
 - Colours: the five categories that cost the most over the whole ledger get one each, the
   others share "Autres"; the name is always written next to the colour.
+
+## Categorisation
+
+**À valider** on the site (or `personal-finance categorize`) proposes a category for each
+operation without one: first by rules learnt from the operations already categorised (a
+choice made by hand outweighs the bank's), then by an OpenAI model for the labels the rules
+do not know (at most 120 distinct labels per run). Nothing changes until you accept.
+
+What is sent: the label, with anything looking like an IBAN, card, reference number or
+e-mail address masked (names written in a label are **not** masked), the amount, the list
+of your categories and some already categorised labels. No account, date or bank reference.
+Requests ask the provider not to store the response.
+
+Measure it on your own history before trusting it:
+
+```bash
+personal-finance evaluate --no-llm        # rules only, nothing sent
+personal-finance evaluate --sample 200    # rules, LLM, LLM with examples, combined
+```
 
 ## How the import works
 

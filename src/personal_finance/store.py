@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS imports (
     inserted    INTEGER NOT NULL,
     merged      INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS proposals (      -- categories waiting for the owner's decision
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    category       TEXT NOT NULL,
+    subcategory    TEXT,
+    source         TEXT NOT NULL CHECK (source IN ('regle', 'llm')),
+    confidence     REAL NOT NULL,
+    rejected       INTEGER NOT NULL DEFAULT 0
+);
 """
 
 

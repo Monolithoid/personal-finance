@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import threading
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -19,7 +20,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import service
+from .. import categorize, llm, service
 from ..readers.csv_profile import list_profiles
 from ..store import connect
 from .categories import Palette, spending_charts
@@ -29,7 +30,9 @@ from .layout import page
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
 DEFAULT_REMINDER_DAYS = 35
-MAX_NAME = 60  # characters of a category or subcategory
+MAX_NAME = categorize.MAX_NAME  # characters of a category or subcategory
+SURE = 0.8  # proposals at least this sure come already ticked
+_running = threading.Lock()
 FILTER_KEYS = ("account", "category", "since", "until", "q", "page")
 TransactionId = PathParam(ge=1, le=2**62)
 
@@ -248,6 +251,83 @@ def save_category(
             raise HTTPException(404, "Opération inconnue.")
         service.set_category(conn, transaction_id, category, subcategory or None, same_label=bool(same_label))
     return RedirectResponse(f"/transactions?{back}", status_code=303)
+
+
+def _proposal_row(p: dict, palette: Palette) -> str:
+    text = " / ".join(filter(None, (p["category"], p["subcategory"])))
+    new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
+    origin = "règle" if p["source"] == "regle" else "LLM"
+    checked = " checked" if p["confidence"] >= SURE else ""
+    link = f'/transactions/{p["id"]}'
+    return (
+        f'<tr><td><input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}></td>'
+        f'<td class="nowrap">{escape(day(p["date"]))}</td><td>{escape(p["label"])}</td>'
+        f'<td><span class="pill">{palette.dot(p["category"])}{escape(text)}</span>{new}</td>'
+        f'<td class="nowrap">{origin}, {round(p["confidence"] * 100)} %</td>'
+        f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td><td><a href="{link}">Corriger</a></td></tr>'
+    )
+
+
+def _proposals_page(notice: str = "", status: int = 200) -> HTMLResponse:
+    with closing(connect()) as conn:
+        total = categorize.count_pending(conn)
+        rows = categorize.pending(conn, PAGE_SIZE)
+        palette = Palette(*service.category_ranking(conn))
+    setup = (
+        f'<p class="muted">Les règles apprises de vos opérations passent d’abord, puis le modèle {escape(llm.model())} : '
+        "seuls le libellé (sans références) et le montant lui sont envoyés.</p>"
+        if llm.configured()
+        else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
+    )
+    run = '<form method="post" action="/proposals/run"><button class="primary">Proposer des catégories</button></form>'
+    table = "<p>Aucune proposition en attente.</p>"
+    if rows:
+        table = (
+            f'<p>{total} en attente, {len(rows)} affichées. Les propositions sûres à {round(SURE * 100)} % sont cochées.</p>'
+            '<form method="post" action="/proposals" class="decide"><div class="panel scroll"><table><thead><tr><th></th>'
+            '<th>Date</th><th>Libellé</th><th>Proposition</th><th>Origine</th><th class="amount">Montant</th><th></th></tr></thead>'
+            f'<tbody>{"".join(_proposal_row(p, palette) for p in rows)}</tbody></table></div>'
+            '<p><button class="primary" name="action" value="accept">Valider la sélection</button> '
+            '<button name="action" value="reject">Rejeter la sélection</button></p></form>'
+        )
+    return HTMLResponse(page("À valider", f"{notice}{setup}{run}{table}", "/proposals"), status_code=status)
+
+
+@router.get("/proposals", response_class=HTMLResponse)
+def proposals() -> HTMLResponse:
+    return _proposals_page()
+
+
+@router.post("/proposals/run", response_class=HTMLResponse)
+def run_proposals() -> HTMLResponse:
+    if not _running.acquire(blocking=False):  # a double click must not pay twice
+        return _proposals_page('<p class="alert" role="alert">Une demande est déjà en cours.</p>', 409)
+    try:
+        with closing(connect()) as conn:
+            try:
+                counts = categorize.propose(conn, llm.OpenAI() if llm.configured() else None)
+            except llm.LLMError:
+                return _proposals_page(
+                    '<p class="alert refused" role="alert">Le fournisseur LLM n’a pas donné de réponse utilisable '
+                    "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.</p>", 502
+                )
+    finally:
+        _running.release()
+    return _proposals_page(
+        f'<p class="notice" role="status">Nouvelles propositions : {counts["regle"]} par les règles, {counts["llm"]} par le LLM. '
+        f'{counts["left"]} opérations restent sans proposition.</p>'
+    )
+
+
+@router.post("/proposals")
+def decide(action: str = Form(""), ids: list[int] = Form([])) -> Response:
+    if action not in ("accept", "reject"):
+        return _proposals_page(status=400)
+    chosen = [i for i in ids[:PAGE_SIZE] if 0 < i < 2**62]
+    with closing(connect()) as conn:
+        done = (categorize.accept if action == "accept" else categorize.reject)(conn, chosen)
+    word = "validées" if action == "accept" else "rejetées"
+    return _proposals_page(f'<p class="notice" role="status">{done} propositions {word}.</p>')
 
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
