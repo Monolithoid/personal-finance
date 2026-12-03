@@ -321,7 +321,7 @@ def test_one_single_view(client, ledger):
     page = client.get("/transactions").text
     assert "À valider" not in page and ">Moi</th>" in page and "Demander l’avis du LLM" in page
     only = client.get("/transactions", params={"opinion": "waiting"}).text
-    assert "GARAGE INVENTE" in only and "AUTRE INVENTE" not in only and "à décider (1)" in only
+    assert "GARAGE INVENTE" in only and "AUTRE INVENTE" not in only and "à corriger (1)" in only
     old = client.get("/proposals", follow_redirects=False)
     assert old.headers["location"] == "/transactions?opinion=waiting"
     r = client.post("/proposals", data={"one": str(number), "back": "q=GARAGE&page=1&next=//evil"}, follow_redirects=False)
@@ -348,3 +348,16 @@ def test_llm_may_suggest_a_better_filing_and_keeps_to_its_names(ledger):
     assert categorize.pending(ledger)[0]["new"]
     categorize.evaluate(ledger, fake, sample=5)
     assert systems[-1] == categorize.SYSTEM_LISTED
+
+
+def test_filters_to_correct_and_disagreements(client, ledger):
+    add(ledger, "GARAGE INVENTE", "Divers")
+    add(ledger, "CINEMA INVENTE", "Loisirs")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers", "Loisirs", service.NO_CATEGORY})
+    to_fix = client.get("/transactions", params={"opinion": "waiting"}).text
+    assert "GARAGE" in to_fix and "LIBRAIRIE" in to_fix and "CINEMA" not in to_fix
+    red = client.get("/transactions", params={"opinion": "differs"}).text
+    assert "GARAGE" in red and "LIBRAIRIE" not in red and "CINEMA" not in red
+    assert "en désaccord, en rouge (1)" in red and "1 opérations, page 1 sur 1" in red
+    categorize.accept(ledger, categorize.differing_ids(ledger))
+    assert "Aucune opération ne correspond" in client.get("/transactions", params={"opinion": "differs"}).text
