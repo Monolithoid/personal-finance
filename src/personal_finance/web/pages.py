@@ -192,7 +192,8 @@ def transactions(
     if number < pages:
         nav.append(link(number + 1, "Plus anciennes"))
     pager = f'<p class="pager"><span>{total} opérations, page {number} sur {pages}</span><span>{" · ".join(nav)}</span></p>'
-    return page("Opérations", f"{form}{table}{pager}", "/transactions")
+    script = '<script src="/static/filters.js" defer></script>'
+    return page("Opérations", f"{form}{table}{pager}{script}", "/transactions")
 
 
 def _category_page(transaction_id: int, back: str, error: str = "", status: int = 200) -> HTMLResponse:

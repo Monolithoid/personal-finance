@@ -210,7 +210,8 @@ def test_pages_obey_the_content_security_policy(client, data):
     send(client, "x.ofx", ofx_bytes(), account="main")
     for path in ("/", "/transactions", "/import"):
         text = client.get(path).text
-        assert "style=" not in text and "<style" not in text and "<script" not in text
+        assert "style=" not in text and "<style" not in text
+        assert text.count("<script") == text.count('<script src="/static/')  # no inline script
 
 
 def test_favicon_is_public_and_linked(data):
@@ -290,3 +291,9 @@ def test_category_pages_are_closed_and_escaped(client, data):
 def test_header_shows_the_icon_instead_of_the_name(client, data):
     header = client.get("/").text.split("<header>")[1].split("</header>")[0]
     assert 'src="/static/favicon.svg" alt="personal-finance"' in header and "<strong>" not in header
+
+
+def test_filters_apply_on_choice_with_a_button_as_fallback(client, data):
+    text = client.get("/transactions").text
+    assert '<script src="/static/filters.js" defer></script>' in text and ">Filtrer</button>" in text
+    assert client.get("/static/filters.js").status_code == 200
