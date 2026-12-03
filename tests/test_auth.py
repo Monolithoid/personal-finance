@@ -52,9 +52,9 @@ def test_visitor_is_kept_out():
     response = client.get("/")
     assert response.status_code == 303 and response.headers["location"] == "/signin"
     # A path nobody declared public is closed, even before it exists.
-    assert client.get("/transactions").status_code == 401
+    assert client.get("/not-a-page-yet").status_code == 401
     assert client.post("/").status_code == 401
-    assert client.get("/static/../transactions").status_code == 401
+    assert client.get("/static/../not-a-page-yet").status_code == 401
 
 
 def test_public_pages_and_headers(tmp_path):

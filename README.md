@@ -10,8 +10,9 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 
 ## Status
 
-Early: ledger and import, Google sign-in for a single owner, deployment image. Planned: site pages, automatic categorisation with an LLM,
-reports, tax-return preparation.
+Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
+file import, export reminder), deployment image. Planned: a polished interface, automatic
+categorisation with an LLM, reports, tax-return preparation.
 
 ## Quick start
 
@@ -42,6 +43,7 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 | `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
 | `ALLOWED_EMAIL` | the only Google account (Gmail or Workspace) allowed in. If it or the client ID is missing, nobody gets in |
+| `EXPORT_REMINDER_DAYS` | optional, default 35: days without an import before the site asks for a new export |
 | `IMAGE_TAG` | optional, default `latest`; pin `sha-<commit>` to make rollbacks traceable |
 | `PUID` / `PGID` | optional owner of `DATA_DIR` (default 1000:1000) |
 | `FORWARDED_ALLOW_IPS` | optional address(es) of the reverse proxy whose `X-Forwarded-*` headers are trusted (default `127.0.0.1`: none) |
@@ -61,6 +63,15 @@ Every page requires a session except the sign-in page, its static files and `/he
 The session lasts 7 days, in a signed `HttpOnly` cookie; the signing key is created in the
 data folder (`session.key`). Signing out forgets the cookie in that browser; delete
 `session.key` to close every session everywhere. HTTPS is required.
+
+## Pages
+
+- **Accounts**: operations per account and the last balance found in an export.
+- **Transactions**: filter by account (its cards included), category, dates or label.
+- **Import**: send an OFX file, or a CSV file with its layout and account name (5 MB at
+  most). A refused file changes nothing; the file and its name are not kept.
+- When the last import is too old, the accounts page says so and offers a monthly calendar
+  event (`.ics` file, nothing is sent anywhere).
 
 ## How the import works
 

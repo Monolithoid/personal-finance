@@ -7,6 +7,7 @@ server later. Amounts are integer cents; debits are negative.
 from __future__ import annotations
 
 import sqlite3
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .importer import import_raw_accounts
@@ -33,6 +34,9 @@ def import_file(
             raise ValueError("a CSV import needs an account label (CSV has no account reference)")
         prof = load_profile(profile)
         raw, prefixes, fmt = read_csv(path, prof), prof.settlement_label_prefixes, prof.name
+    if not any(acc.transactions for acc in raw):
+        # before any write: not an import, so the export reminder must not be reset
+        raise ValueError("no operation found in this file")
     result = import_raw_accounts(conn, raw, account_label=account, settlement_prefixes=prefixes)
     if fmt != "ofx":
         for acc in raw:
@@ -56,19 +60,40 @@ def list_accounts(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def list_transactions(
-    conn: sqlite3.Connection,
-    *,
-    account: str | None = None,
-    since: str | None = None,
-    until: str | None = None,
-    category: str | None = None,
-    limit: int = 100,
-) -> list[dict]:
-    sql = """SELECT t.id, t.date, t.label, t.amount_cents, t.category, t.subcategory,
-                    t.category_source, t.is_internal, a.label AS account
-             FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE 1 = 1"""
-    args: list = []
+def account_balances(conn: sqlite3.Connection) -> dict[str, tuple[int, str]]:
+    """Last balance known from an export, per account label: (cents, date).
+
+    Operations of one day have no reliable order, so the closing balance is the one no
+    other operation of that day starts from. Accounts where that is ambiguous are left out.
+    """
+    rows = conn.execute(
+        """SELECT a.label, t.date, t.amount_cents, t.balance_cents
+           FROM transactions t JOIN accounts a ON a.id = t.account_id
+           WHERE t.balance_cents IS NOT NULL
+             AND t.date = (SELECT MAX(date) FROM transactions
+                           WHERE account_id = t.account_id AND balance_cents IS NOT NULL)"""
+    )
+    days: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for row in rows:
+        days.setdefault((row["label"], row["date"]), []).append(row)
+    result = {}
+    for (label, day), ops in days.items():
+        starts = [op["balance_cents"] - op["amount_cents"] for op in ops]
+        closing = []
+        for op in ops:
+            if op["balance_cents"] in starts:
+                starts.remove(op["balance_cents"])
+            else:
+                closing.append(op["balance_cents"])
+        if len(closing) == 1:
+            result[label] = (closing[0], day)
+    return result
+
+
+def _filters(
+    account: str | None, since: str | None, until: str | None, category: str | None, text: str | None
+) -> tuple[str, list]:
+    sql, args = "", []
     if account:
         sql += " AND (a.label = ? OR a.parent_id = (SELECT id FROM accounts WHERE label = ?))"
         args += [account, account]
@@ -81,9 +106,63 @@ def list_transactions(
     if category:
         sql += " AND t.category = ?"
         args.append(category)
-    sql += " ORDER BY t.date DESC, t.id DESC LIMIT ?"
-    args.append(limit)
-    return [dict(r) for r in conn.execute(sql, args)]
+    if text:
+        sql += " AND t.label LIKE ? ESCAPE '!'"
+        escaped = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        args.append(f"%{escaped}%")
+    return sql, args
+
+
+def list_transactions(
+    conn: sqlite3.Connection,
+    *,
+    account: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    category: str | None = None,
+    text: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[dict]:
+    """Newest first. `account` includes the cards attached to it."""
+    where, args = _filters(account, since, until, category, text)
+    sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category, t.subcategory,
+                     t.category_source, t.is_internal, a.label AS account
+              FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE 1 = 1{where}
+              ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?"""
+    return [dict(r) for r in conn.execute(sql, [*args, limit, offset])]
+
+
+def count_transactions(
+    conn: sqlite3.Connection,
+    *,
+    account: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    category: str | None = None,
+    text: str | None = None,
+) -> int:
+    where, args = _filters(account, since, until, category, text)
+    sql = f"SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE 1 = 1{where}"
+    return conn.execute(sql, args).fetchone()[0]
+
+
+def list_categories(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute("SELECT DISTINCT category FROM transactions WHERE category IS NOT NULL ORDER BY 1")
+    return [r[0] for r in rows]
+
+
+def last_import_date(conn: sqlite3.Connection) -> date | None:
+    """Day (UTC) of the latest import."""
+    value = conn.execute("SELECT MAX(imported_at) FROM imports").fetchone()[0]
+    return datetime.fromisoformat(value).date() if value else None
+
+
+def days_since_import(conn: sqlite3.Connection, today: date | None = None) -> int | None:
+    last = last_import_date(conn)
+    if last is None:
+        return None
+    return ((today or datetime.now(timezone.utc).date()) - last).days
 
 
 def aggregate(

@@ -208,7 +208,7 @@ def import_raw_accounts(
     non_cards = [r for r in raw_accounts if r.kind != CARD]
     single = len(non_cards) == 1
     if account_label and not single and non_cards:
-        raise ValueError("--account cannot name a file holding several accounts")
+        raise ValueError("an account name cannot be given to a file holding several accounts")
     ids: dict[int, int] = {}
     checking_id: int | None = None
     for i, raw in enumerate(raw_accounts):
