@@ -238,3 +238,38 @@ def test_site_lets_the_owner_choose_what_to_check(client, ledger):
     assert client.post("/proposals/run").status_code == 400
     r = client.post("/proposals/run", data={"categories": ["<b>Loisirs"]})
     assert "1 opérations examinées" in r.text
+
+
+def test_existing_category_is_checked_blind_even_when_a_rule_exists(ledger):
+    add(ledger, "BOULANGERIE EXEMPLE 09/09", "Divers")  # a rule says "Courses" for this label
+    fake = Fake("Loisirs")
+    counts = categorize.propose(ledger, fake, categories={"Divers"})
+    assert (counts["regle"], counts["llm"]) == (0, 1)
+    assert "Divers" not in [e["category"] for e in json.loads(fake.prompts[0])["examples"]]
+    assert categorize.propose(ledger, categories={"Divers"}, again=True)["regle"] == 0
+
+
+def test_comparison_marks_disagreements_in_red(client, ledger):
+    add(ledger, "CINEMA INVENTE", "Loisirs")
+    wrong = add(ledger, "GARAGE INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Loisirs", "Divers", service.NO_CATEGORY})
+    rows = {r["label"]: r for r in categorize.compared(ledger)}
+    assert rows["GARAGE INVENTE"]["differs"] and not rows["CINEMA INVENTE"]["differs"]
+    assert not rows["LIBRAIRIE INVENTEE REF AB123456"]["differs"]  # nothing to disagree with
+    page = client.get("/proposals").text
+    assert page.count('<tr class="differs">') == 1 and "CINEMA INVENTE" in page and ">Moi</th>" in page
+    assert f'value="{wrong}" aria-label="Choisir">' in page  # not ticked in advance
+    assert client.get("/proposals", params={"page": 99}).status_code == 200
+
+
+def test_another_subcategory_is_not_a_disagreement(ledger):
+    add(ledger, "CINEMA INVENTE", "Loisirs")
+
+    class Sub(Fake):
+        def ask(self, *a):
+            answer = super().ask(*a)
+            for item in answer["operations"]:
+                item["subcategory"] = "Autre"
+            return answer
+
+    assert categorize.propose(ledger, Sub("Loisirs"), categories={"Loisirs"})["confirmed"] == 1

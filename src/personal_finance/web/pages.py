@@ -253,19 +253,32 @@ def save_category(
     return RedirectResponse(f"/transactions?{back}", status_code=303)
 
 
+def _pill(category: str | None, subcategory: str | None, palette: Palette) -> str:
+    if not category:
+        return "–"
+    text = " / ".join(filter(None, (category, subcategory)))
+    return f'<span class="pill">{palette.dot(category)}{escape(text)}</span>'
+
+
 def _proposal_row(p: dict, palette: Palette) -> str:
-    text = " / ".join(filter(None, (p["category"], p["subcategory"])))
     new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
     origin = "règle" if p["source"] == "regle" else "LLM"
-    checked = " checked" if p["confidence"] >= SURE else ""
-    link = f'/transactions/{p["id"]}'
+    if p["waiting"]:
+        # replacing a real category is never ticked in advance
+        checked = " checked" if p["confidence"] >= SURE and not p["differs"] else ""
+        box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
+    else:
+        box = '<span aria-label="accord">✓</span>'
+    mark = ' class="differs"' if p["differs"] else ""
+    verdict = " <small>différent</small>" if p["differs"] else ""
     return (
-        f'<tr><td><input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}></td>'
+        f'<tr{mark}><td>{box}</td>'
         f'<td class="nowrap">{escape(day(p["date"]))}</td><td>{escape(p["label"])}</td>'
-        f'<td>{escape(p["current"] or "–")}</td>'
-        f'<td><span class="pill">{palette.dot(p["category"])}{escape(text)}</span>{new}</td>'
-        f'<td class="nowrap">{origin}, {round(p["confidence"] * 100)} %</td>'
-        f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td><td><a href="{link}">Corriger</a></td></tr>'
+        f'<td>{_pill(p["current"], p["current_subcategory"], palette)}</td>'
+        f'<td>{_pill(p["category"], p["subcategory"], palette)}{new}{verdict}'
+        f'<br><small>{origin}, {round(p["confidence"] * 100)} %</small></td>'
+        f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td>'
+        f'<td><a href="/transactions/{p["id"]}">Corriger</a></td></tr>'
     )
 
 
@@ -288,11 +301,13 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
 
 
 def _proposals_page(
-    notice: str = "", status: int = 200, selected: set[str] | None = None, again: bool = False
+    notice: str = "", status: int = 200, selected: set[str] | None = None, again: bool = False, number: int = 1
 ) -> HTMLResponse:
     with closing(connect()) as conn:
-        total = categorize.count_pending(conn)
-        rows = categorize.pending(conn, PAGE_SIZE)
+        waiting, total = categorize.count_pending(conn), categorize.count_compared(conn)
+        pages = max(1, -(-total // PAGE_SIZE))
+        number = min(max(number, 1), pages)
+        rows = categorize.compared(conn, PAGE_SIZE, (number - 1) * PAGE_SIZE)
         choices = categorize.checkable(conn)
         palette = Palette(*service.category_ranking(conn))
     setup = (
@@ -302,22 +317,25 @@ def _proposals_page(
         else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
     )
     run = _run_form(choices, selected, again)
-    table = "<p>Aucune proposition en attente.</p>"
+    table = "<p>Rien à comparer pour l’instant.</p>"
     if rows:
+        links = [f'<a href="/proposals?page={n}">{t}</a>' for n, t in ((number - 1, "Précédentes"), (number + 1, "Suivantes")) if 1 <= n <= pages]
         table = (
-            f'<p>{total} en attente, {len(rows)} affichées. Les propositions sûres à {round(SURE * 100)} % sont cochées.</p>'
+            f'<p>{waiting} propositions à décider, {total - waiting} accords. Les lignes en rouge sont celles où l’avis '
+            f'diffère de votre catégorie ; elles ne sont jamais cochées d’avance.</p>'
             '<form method="post" action="/proposals" class="decide"><div class="panel scroll"><table><thead><tr><th></th>'
-            '<th>Date</th><th>Libellé</th><th>Actuelle</th><th>Proposition</th><th>Origine</th><th class="amount">Montant</th><th></th></tr></thead>'
+            '<th>Date</th><th>Libellé</th><th>Moi</th><th>LLM ou règle</th><th class="amount">Montant</th><th></th></tr></thead>'
             f'<tbody>{"".join(_proposal_row(p, palette) for p in rows)}</tbody></table></div>'
-            '<p><button class="primary" name="action" value="accept">Valider la sélection</button> '
-            '<button name="action" value="reject">Rejeter la sélection</button></p></form>'
+            '<p><button class="primary" name="action" value="accept">Remplacer par la proposition</button> '
+            '<button name="action" value="reject">Garder ma catégorie</button></p></form>'
+            f'<p class="pager"><span>page {number} sur {pages}</span><span>{" · ".join(links)}</span></p>'
         )
     return HTMLResponse(page("À valider", f"{notice}{setup}{run}{table}", "/proposals"), status_code=status)
 
 
 @router.get("/proposals", response_class=HTMLResponse)
-def proposals() -> HTMLResponse:
-    return _proposals_page()
+def proposals(number: int = Query(1, alias="page", ge=1, le=10**6)) -> HTMLResponse:
+    return _proposals_page(number=number)
 
 
 @router.post("/proposals/run", response_class=HTMLResponse)

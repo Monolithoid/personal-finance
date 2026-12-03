@@ -166,9 +166,7 @@ def _pairs(known: list[dict]) -> list[tuple[str, str]]:
 def _store(conn: sqlite3.Connection, ops: list[dict], guess: Guess) -> int:
     """Keep a guess for alike operations. One that agrees with the current category is
     recorded as a confirmation, not submitted to the owner. Returns how many agreed."""
-    agreed = [
-        t["category"] == guess.category and guess.subcategory in (None, t["subcategory"]) for t in ops
-    ]
+    agreed = [t["category"] == guess.category for t in ops]  # a subcategory alone is no disagreement
     conn.executemany(
         """INSERT OR IGNORE INTO proposals (transaction_id, category, subcategory, source, confidence, rejected)
            VALUES (?, ?, ?, ?, ?, ?)""",
@@ -201,8 +199,9 @@ def propose(
     max_labels: int = MAX_LABELS,
 ) -> dict[str, int]:
     """Check the operations of the chosen categories (NO_CATEGORY for those without one;
-    by default those and the bank's placeholders). Rules and examples come from the other
-    operations, and the current category is not shown to the LLM. Operations already
+    by default those and the bank's placeholders). Rules only fill what has no real
+    category: an existing one is checked by the LLM alone, which is not shown it. Examples
+    come from the other operations. Operations already
     examined are skipped unless `again`. Alike operations are asked about once; each
     request is saved as soon as it is answered."""
     if categories is None:
@@ -228,8 +227,8 @@ def propose(
         groups.setdefault((key(tx), tx["category"], tx["subcategory"]), []).append(tx)
     counts = {"targets": len(targets), "regle": 0, "llm": 0, "confirmed": 0, "left": 0}
     unknown = []
-    for (alike, _, _), ops in groups.items():
-        if alike in rules:
+    for (alike, current, _), ops in groups.items():
+        if alike in rules and (current is None or is_placeholder(current)):
             agreed = _store(conn, ops, rules[alike])
             counts["confirmed"] += agreed
             counts["regle"] += len(ops) - agreed
@@ -252,21 +251,37 @@ def propose(
     return counts
 
 
-_PENDING = """FROM proposals p JOIN transactions t ON t.id = p.transaction_id
-              WHERE p.rejected = 0 AND t.category_source IS NOT 'manuel'"""
+_COMPARED = f"""FROM proposals p JOIN transactions t ON t.id = p.transaction_id
+               WHERE p.rejected != {REJECTED} AND t.category_source IS NOT 'manuel'"""
+_PENDING = f"{_COMPARED} AND p.rejected = {PENDING}"
 
 
 def count_pending(conn: sqlite3.Connection) -> int:
     return conn.execute(f"SELECT COUNT(*) {_PENDING}").fetchone()[0]
 
 
-def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
-    """Proposals waiting for the owner, the surest first. `new` marks an unused category."""
-    sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category AS current, p.category, p.subcategory,
-                     p.source, p.confidence,
+def count_compared(conn: sqlite3.Connection) -> int:
+    return conn.execute(f"SELECT COUNT(*) {_COMPARED}").fetchone()[0]
+
+
+def compared(conn: sqlite3.Connection, limit: int = 50, offset: int = 0) -> list[dict]:
+    """The current category beside the guess: proposals waiting for the owner first (the
+    surest first), then confirmations. `waiting` tells them apart, `differs` marks a
+    disagreement with a real category, `new` an unused one."""
+    sql = f"""SELECT t.id, t.date, t.label, t.amount_cents, t.category AS current,
+                     t.subcategory AS current_subcategory, p.category, p.subcategory, p.source, p.confidence,
+                     p.rejected = {PENDING} AS waiting,
                      NOT EXISTS (SELECT 1 FROM transactions k WHERE k.category = p.category) AS new
-              {_PENDING} ORDER BY p.confidence DESC, t.date DESC, t.id DESC LIMIT ?"""
-    return [dict(r) for r in conn.execute(sql, (limit,))]
+              {_COMPARED} ORDER BY waiting DESC, p.confidence DESC, t.date DESC, t.id DESC LIMIT ? OFFSET ?"""
+    rows = [dict(r) for r in conn.execute(sql, (limit, offset))]
+    for r in rows:
+        r["differs"] = bool(r["waiting"] and r["current"] is not None and not is_placeholder(r["current"]))
+    return rows
+
+
+def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
+    """Only the proposals waiting for the owner."""
+    return [r for r in compared(conn, limit) if r["waiting"]]
 
 
 def accept(conn: sqlite3.Connection, ids: list[int]) -> int:

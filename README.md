@@ -88,7 +88,9 @@ The site is in French (code and documentation stay in English).
 select: by default the operations without one and those the bank left to categorise ("A
 catégoriser", which is never learnt from nor evaluated against). Choices made by hand are
 never checked again. A guess that agrees with the current category is only recorded as
-confirmed; the others are proposed: first by rules learnt from the operations already categorised (a
+confirmed; the page shows the current category beside the guess, disagreements in red and
+never ticked in advance. An existing category is checked by the LLM alone, without seeing
+it. For operations without one, proposals come first by rules learnt from the operations already categorised (a
 choice made by hand outweighs the bank's), then by an OpenAI model for the labels the rules
 do not know (at most 120 distinct labels per run). Nothing changes until you accept.
 
