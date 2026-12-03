@@ -268,8 +268,9 @@ def _proposal_row(p: dict, palette: Palette) -> str:
         # replacing a real category is never ticked in advance
         checked = " checked" if p["confidence"] >= SURE and not p["differs"] else ""
         box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
+        fix = f'<button name="one" value="{p["id"]}">Corriger</button>'
     else:
-        box = '<span aria-label="accord">✓</span>'
+        box, fix = '<span aria-label="accord">✓</span>', ""
     mark = ' class="differs"' if p["differs"] else ""
     verdict = " <small>différent</small>" if p["differs"] else ""
     return (
@@ -279,7 +280,7 @@ def _proposal_row(p: dict, palette: Palette) -> str:
         f'<td>{_pill(p["category"], p["subcategory"], palette)}{new}{verdict}'
         f'<br><small>{origin}, {round(p["confidence"] * 100)} %</small></td>'
         f'<td class="amount">{euros(p["amount_cents"], plus=True)}</td>'
-        f'<td><a href="/transactions/{p["id"]}">Corriger</a></td></tr>'
+        f"<td>{fix}</td></tr>"
     )
 
 
@@ -324,7 +325,9 @@ def _proposals_page(
         table = (
             f'<p>{waiting} propositions à décider, {total - waiting} accords. Les lignes en rouge sont celles où l’avis '
             f'diffère de votre catégorie ; elles ne sont jamais cochées d’avance.</p>'
-            '<form method="post" action="/proposals" class="decide"><div class="panel scroll"><table><thead><tr><th></th>'
+            f'<form method="post" action="/proposals?page={number}" class="decide">'
+            # first button of the form: what the Enter key presses, so it must change nothing
+            '<button name="action" value="show" hidden></button><div class="panel scroll"><table><thead><tr><th></th>'
             '<th>Date</th><th>Libellé</th><th>Moi</th><th>LLM ou règle</th><th class="amount">Montant</th><th></th></tr></thead>'
             f'<tbody>{"".join(_proposal_row(p, palette) for p in rows)}</tbody></table></div>'
             '<p><button class="primary" name="action" value="accept">Remplacer par la proposition</button> '
@@ -370,14 +373,23 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
 
 
 @router.post("/proposals")
-def decide(action: str = Form(""), ids: list[int] = Form([])) -> Response:
+def decide(
+    action: str = Form(""),
+    ids: list[int] = Form([]),
+    one: str = Form(""),
+    number: int = Query(1, alias="page", ge=1, le=10**6),
+) -> Response:
+    if one.isdecimal() and len(one) < 19:  # "Corriger" on a line: that proposal only
+        action, ids = "accept", [int(one)]
+    if action == "show":
+        return _proposals_page(number=number)
     if action not in ("accept", "reject"):
-        return _proposals_page(status=400)
+        return _proposals_page(status=400, number=number)
     chosen = [i for i in ids[:PAGE_SIZE] if 0 < i < 2**62]
     with closing(connect()) as conn:
         done = (categorize.accept if action == "accept" else categorize.reject)(conn, chosen)
     word = "validées" if action == "accept" else "rejetées"
-    return _proposals_page(f'<p class="notice" role="status">{done} propositions {word}.</p>')
+    return _proposals_page(f'<p class="notice" role="status">{done} propositions {word}.</p>', number=number)
 
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:

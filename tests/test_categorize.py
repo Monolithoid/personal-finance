@@ -290,3 +290,25 @@ def test_accepted_proposals_are_not_used_as_truth(ledger):
         add(ledger, f"ACHAT {i}", "Loisirs", "llm")
     with pytest.raises(ValueError):
         categorize.evaluate(ledger)  # only one operation comes from the bank
+
+
+def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
+    first = add(ledger, "GARAGE INVENTE", "Divers")
+    second = add(ledger, "CINEMA INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    assert f'<button name="one" value="{first}">Corriger</button>' in client.get("/proposals").text
+    # the browser sends the ticked boxes too: they must be left alone
+    r = client.post("/proposals", data={"one": str(first), "ids": [str(second)]})
+    assert "1 propositions validées" in r.text
+    assert service.get_transaction(ledger, first)["category"] == "Loisirs"
+    assert service.get_transaction(ledger, second)["category"] == "Divers"
+    row = {x["id"]: x for x in categorize.compared(ledger)}[first]
+    assert row["current"] == row["category"] == "Loisirs" and not row["waiting"]
+    assert f'value="{first}">Corriger' not in r.text
+
+
+def test_enter_key_changes_nothing(client, ledger):
+    number = add(ledger, "GARAGE INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    assert client.post("/proposals", data={"action": "show", "ids": [str(number)]}).status_code == 200
+    assert service.get_transaction(ledger, number)["category"] == "Divers"

@@ -95,7 +95,8 @@ disagreements are in red and never ticked in advance. An existing category is ju
 LLM alone, which is not shown it. Where there is none, rules learnt from the other
 operations come first (a choice made by hand outweighs the bank's), then an OpenAI model
 for the labels the rules do not know (at most 120 distinct labels per run). Nothing changes
-until you accept; setting a category by hand closes its proposal.
+until you accept ("Corriger" takes the proposal of one line as your category); setting a
+category by hand closes its proposal.
 
 What is sent: the label, with anything looking like an IBAN, card, reference number or
 e-mail address masked (names written in a label are **not** masked), the amount, the list

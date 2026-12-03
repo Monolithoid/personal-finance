@@ -295,7 +295,9 @@ def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
                WHERE id = ? AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
             (number, number),
         ).rowcount
-        conn.execute("DELETE FROM proposals WHERE transaction_id = ? AND rejected = 0", (number,))
+        conn.execute(  # the line stays, now shown as an agreement
+            "UPDATE proposals SET rejected = ? WHERE transaction_id = ? AND rejected = ?", (CONFIRMED, number, PENDING)
+        )
     conn.commit()
     return done
 
