@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Planned: reports, tax-return preparation.
+file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Planned: operation checks, advice, child support recap for the tax return.
 
 ## Quick start
 
@@ -72,6 +72,12 @@ The site is in French (code and documentation stay in English).
 - **Comptes**: one card per account (last balance found in an export; for a card, the total
   of its latest month), spending of the last six months and of the latest one by category.
   Spending means every debit except internal transfers; moves to savings count if present.
+- **Budget**: operations that come back every month, quarter or year (at least three
+  occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
+  (found from the last card statement line, otherwise said to be a guess); the current
+  accounts 30 days after their last exported balance, counting only the card and the recurring
+  operations; money in, out and left for the last twelve complete months. Computed locally,
+  nothing is sent.
 - **Opérations**: filter by account (its cards included), category (or none), dates or label;
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
