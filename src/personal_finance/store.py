@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     is_internal     INTEGER NOT NULL DEFAULT 0  -- card settlement etc.: not spending
 );
 CREATE INDEX IF NOT EXISTS tx_lookup ON transactions (account_id, date, amount_cents);
+CREATE INDEX IF NOT EXISTS tx_category ON transactions (category);
 CREATE UNIQUE INDEX IF NOT EXISTS tx_fitid ON transactions (account_id, fitid) WHERE fitid IS NOT NULL;
 CREATE TABLE IF NOT EXISTS imports (
     id          INTEGER PRIMARY KEY,
@@ -52,7 +53,8 @@ CREATE TABLE IF NOT EXISTS proposals (      -- categories waiting for the owner'
     subcategory    TEXT,
     source         TEXT NOT NULL CHECK (source IN ('regle', 'llm')),
     confidence     REAL NOT NULL,
-    rejected       INTEGER NOT NULL DEFAULT 0
+    rejected       INTEGER NOT NULL DEFAULT 0,
+    turn           INTEGER NOT NULL DEFAULT 0   -- order of the answers, to review the oldest first
 );
 """
 
@@ -82,20 +84,26 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Bring a database of an earlier version up to date."""
 
     def outdated() -> bool:
-        return all(r["name"] != "accepted_from" for r in conn.execute("PRAGMA table_info(transactions)"))
+        return "accepted_from" not in _columns(conn, "transactions") or "turn" not in _columns(conn, "proposals")
 
     if not outdated():
         return
     conn.execute("BEGIN IMMEDIATE")  # one connection migrates, the others wait then see it done
     with conn:
-        if outdated():
+        if "accepted_from" not in _columns(conn, "transactions"):
             conn.execute("ALTER TABLE transactions ADD COLUMN accepted_from TEXT")
             # accepted proposals used to keep their author as origin
             conn.execute(
                 """UPDATE transactions SET accepted_from = category_source, category_source = 'manuel'
                    WHERE category_source IN ('regle', 'llm')"""
             )
+        if "turn" not in _columns(conn, "proposals"):
+            conn.execute("ALTER TABLE proposals ADD COLUMN turn INTEGER NOT NULL DEFAULT 0")

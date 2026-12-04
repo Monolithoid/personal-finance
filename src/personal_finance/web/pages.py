@@ -148,6 +148,7 @@ def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
     # neither the LLM's proposals nor the replacement of a real category are ticked in advance
     checked = " checked" if p["source"] == "regle" and p["confidence"] >= SURE and not p["differs"] else ""
     box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
+    box += f'<input type="hidden" name="seen" value="{p["id"]}:{categorize.fingerprint(p)}">'
     return box, text, f'<button name="one" value="{p["id"]}">Corriger</button>'
 
 
@@ -175,8 +176,10 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
         for name, n, default in choices
     )
     setup = (
-        f'<p class="muted">Le modèle {escape(llm.model())} juge sans voir votre catégorie : seuls le libellé '
-        "(sans références) et le montant lui sont envoyés. Sans catégorie, les règles apprises passent d’abord.</p>"
+        f'<p class="muted">Le modèle {escape(llm.model())} juge une catégorie sans la voir sur l’opération. Lui sont envoyés : '
+        "le libellé (chiffres et références masqués, pas les noms) et le montant, votre profil, la liste de vos "
+        "catégories et des nouvelles déjà proposées, et jusqu’à 80 libellés déjà classés en exemple. "
+        "Sans catégorie, les règles apprises passent d’abord.</p>"
         if llm.configured()
         else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
     )
@@ -285,10 +288,14 @@ def _list_page(
 def transactions(
     account: str = "", category: str = "", since: str = "", until: str = "", q: str = "", opinion: str = "",
     number_: str = Query("", alias="page"), did: str = "", done: str = "",
+    stale: str = "",
 ) -> HTMLResponse:
     notice = ""
     if did in DECISIONS and done.isdecimal() and len(done) < 10:
-        notice = f'<p class="notice toast" role="status">{int(done)} propositions {DECISIONS[did]}.</p>'
+        changed = ""
+        if stale.isdecimal() and 0 < len(stale) < 10 and int(stale):
+            changed = f" {int(stale)} laissées de côté : elles ont changé depuis l’affichage, relisez-les."
+        notice = f'<p class="notice toast" role="status">{int(done)} propositions {DECISIONS[did]}.{changed}</p>'
     query = {"account": account, "category": category, "since": since, "until": until, "q": q,
              "opinion": opinion, "page": number_}
     return _list_page(query, notice=notice)
@@ -386,11 +393,10 @@ def proposals() -> Response:
 def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HTMLResponse:
     selected = set(categories)
 
-    def show(kind: str, text: str, status: int = 200, query: dict[str, str] | None = None,
-             keep_again: bool = True) -> HTMLResponse:
+    def show(kind: str, text: str, status: int = 200, query: dict[str, str] | None = None) -> HTMLResponse:
         role = "status" if kind == "notice" else "alert"
         return _list_page(query or {}, notice=f'<p class="{kind}" role="{role}">{text}</p>', status=status,
-                          selected=selected, again=keep_again and bool(again), run_open=True)
+                          selected=selected, again=bool(again), run_open=True)
 
     if not selected:
         return show("alert", "Choisissez au moins une catégorie à vérifier.", 400)
@@ -403,7 +409,7 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
                 counts = categorize.propose(conn, client, categories=selected, again=bool(again))
             except llm.LLMError:
                 return show("alert refused", "Le fournisseur LLM n’a pas donné de réponse utilisable "
-                            "(clé, modèle ou réseau à vérifier). Les propositions déjà obtenues sont gardées.", 502)
+                            "(clé, modèle ou réseau à vérifier). Les propositions précédentes et celles déjà obtenues sont gardées.", 502)
     finally:
         _running.release()
     if not counts["targets"]:
@@ -415,13 +421,13 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
         f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
         "(relancez pour continuer).",
         query={"opinion": "waiting"} if found else None,
-        keep_again=False,  # running again must continue with what is left, not start over
     )
 
 
 @router.post("/proposals")
 def decide(
-    action: str = Form(""), ids: list[int] = Form([]), one: str = Form(""), back: str = Form("")
+    action: str = Form(""), ids: list[int] = Form([]), one: str = Form(""), back: str = Form(""),
+    seen: list[str] = Form([]),
 ) -> Response:
     back = _back(back)
     if one.isdecimal() and len(one) < 19:  # "Corriger" on a line: that proposal only
@@ -431,9 +437,11 @@ def decide(
     if action not in DECISIONS:
         return _list_page(dict(parse_qsl(back)), status=400)
     chosen = [i for i in ids[:PAGE_SIZE] if 0 < i < 2**62]
+    shown = {int(n): mark for n, _, mark in (v.partition(":") for v in seen[:PAGE_SIZE]) if n.isdecimal() and len(n) < 19}
     with closing(connect()) as conn:
-        done = (categorize.accept if action == "accept" else categorize.reject)(conn, chosen)
-    result = urlencode({"did": action, "done": done})
+        current = categorize.unchanged(conn, chosen, shown)
+        done = (categorize.accept if action == "accept" else categorize.reject)(conn, current)
+    result = urlencode({"did": action, "done": done, **({"stale": len(chosen) - len(current)} if len(current) < len(chosen) else {})})
     return RedirectResponse(f"/transactions?{back}&{result}", status_code=303)
 
 
@@ -443,11 +451,13 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
             text = service.get_profile(conn)
     body = (
         f"{notice}"
+        '<p class="alert">Rappel : ce profil est envoyé à OpenAI tel que vous l’écrivez (seuls les IBAN, numéros de carte '
+        "masqués et adresses e-mail sont remplacés). Évitez téléphone, adresse, noms complets et tout ce que vous "
+        "ne voulez pas transmettre.</p>"
         '<form class="panel run" method="post" action="/profile">'
         "<p>Décrivez ce qui aide à comprendre vos dépenses : foyer et enfants, voiture, magasins des courses, "
         "logement, loisirs, abonnements, ou vos propres règles de classement.</p>"
-        '<p class="muted">Ce texte reste dans votre base privée, mais il est envoyé à OpenAI à chaque demande d’avis : '
-        "n’y mettez rien que vous ne voulez pas transmettre.</p>"
+        '<p class="muted">Il est conservé dans votre base privée et joint à chaque demande d’avis.</p>'
         f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
         '<p><button class="primary">Enregistrer</button></p></form>'
     )

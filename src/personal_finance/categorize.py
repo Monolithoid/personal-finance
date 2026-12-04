@@ -7,6 +7,7 @@ Any "llm" object with an `ask(system, user, name, schema) -> dict` method will d
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -30,6 +31,9 @@ _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,4})?\b
 _CARD = re.compile(r"[X*]{4,}\w+")
 _EMAIL = re.compile(r"\S+@\S+")
 _CODE = re.compile(r"\b(?=\w*\d)\w{4,}\b")  # any word of 4+ characters holding a digit
+_NAMED = re.compile(r"\b(RUM|REF|ICS|MANDAT)\b[ .:°#-]*[^ ]+", re.IGNORECASE)  # the reference it announces
+_DIGITS = re.compile(r"\d+")
+_RUN = re.compile(r"#(?:[ ./:+-]*#)+")  # a date or a phone number leaves a single mark
 
 _TASK = (
     "You categorise the operations of a personal bank account in France. Each operation has "
@@ -87,10 +91,14 @@ class Guess:
 
 
 def scrub(label: str) -> str:
-    """The label without anything that looks like an account, card, reference or address."""
-    for pattern in (_IBAN, _CARD, _EMAIL, _CODE):
+    """The label without digits (dates, phones, numbers) nor anything that looks like an
+    account, card, reference or address."""
+    for pattern in (_IBAN, _CARD, _EMAIL):
         label = pattern.sub("#", label)
-    return " ".join(label.split())
+    label = _NAMED.sub(r"\1 #", label)
+    for pattern in (_CODE, _DIGITS):
+        label = pattern.sub("#", label)
+    return " ".join(_RUN.sub("#", label).split())
 
 
 def mask_profile(text: str) -> str:
@@ -159,7 +167,11 @@ def _examples(known: list[dict]) -> list[dict]:
     seen: dict[tuple[str, bool], list[dict]] = {}
     for tx in known:
         seen.setdefault(key(tx), []).append(tx)
-    best = [(_preferred(uses)[0], len(uses)) for uses in seen.values()]
+    best = []
+    for uses in seen.values():
+        trusted = _preferred(uses)
+        usual = Counter((t["category"], t["subcategory"]) for t in trusted).most_common(1)[0][0]
+        best.append((next(t for t in trusted if (t["category"], t["subcategory"]) == usual), len(uses)))
     best.sort(key=lambda item: (_rank(item[0]), -item[1]))
     return [
         {"label": scrub(t["label"]), "category": t["category"], "subcategory": t["subcategory"] or ""}
@@ -214,24 +226,30 @@ def _pairs(known: list[dict]) -> list[tuple[str, str]]:
     return sorted({(t["category"], t["subcategory"] or "") for t in known})
 
 
-def _new_names(conn: sqlite3.Connection, existing: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Filings proposed by the LLM that no operation uses yet, so it keeps to its names."""
+def _new_names(conn: sqlite3.Connection, existing: list[tuple[str, str]], reviewed: set[int]) -> list[tuple[str, str]]:
+    """Filings proposed by the LLM that no operation uses yet, so it keeps to its names.
+    What it said of the operations under review is not recalled to it."""
     rows = conn.execute(
-        "SELECT DISTINCT category, COALESCE(subcategory, '') FROM proposals WHERE source = 'llm' AND rejected = ?",
+        "SELECT transaction_id, category, COALESCE(subcategory, '') FROM proposals WHERE source = 'llm' AND rejected = ?",
         (PENDING,),
     )
-    return sorted({(r[0], r[1]) for r in rows} - set(existing))[:MAX_EXAMPLES]
+    return sorted({(r[1], r[2]) for r in rows if r[0] not in reviewed} - set(existing))[:MAX_EXAMPLES]
+
+
+def _next_turn(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT COALESCE(MAX(turn), 0) + 1 FROM proposals").fetchone()[0]
 
 
 def _store(conn: sqlite3.Connection, ops: list[dict], guess: Guess) -> int:
-    """Keep a guess for alike operations. One that agrees with the current category is
+    """Keep a guess for alike operations, in place of an earlier one. One that agrees with the current category is
     recorded as a confirmation, not submitted to the owner. Returns how many agreed."""
     agreed = [t["category"] == guess.category for t in ops]  # a subcategory alone is no disagreement
+    turn = _next_turn(conn)
     conn.executemany(
-        """INSERT OR IGNORE INTO proposals (transaction_id, category, subcategory, source, confidence, rejected)
-           VALUES (?, ?, ?, ?, ?, ?)""",
+        """INSERT OR REPLACE INTO proposals (transaction_id, category, subcategory, source, confidence, rejected, turn)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
         [
-            (t["id"], guess.category, guess.subcategory, guess.source, guess.confidence, CONFIRMED if same else PENDING)
+            (t["id"], guess.category, guess.subcategory, guess.source, guess.confidence, CONFIRMED if same else PENDING, turn)
             for t, same in zip(ops, agreed)
         ],
     )
@@ -271,15 +289,17 @@ def propose(
         for t in _operations(conn, "1 = 1")
         if (t["category"] if t["category"] is not None else NO_CATEGORY) in categories
     ]
-    if again:  # forget what was said of the selection, waiting proposals included
-        # without an LLM, what it proposed could not be replaced: it is kept
-        kept = "" if llm is not None else f" AND NOT (source = 'llm' AND rejected = {PENDING})"
-        conn.executemany(f"DELETE FROM proposals WHERE transaction_id = ?{kept}", [(t["id"],) for t in targets])
-    examined = {r[0] for r in conn.execute("SELECT transaction_id FROM proposals")}
-    targets = [t for t in targets if t["id"] not in examined]
+    # earlier answers stay until a new one replaces them
+    examined = {r["transaction_id"]: r for r in conn.execute("SELECT transaction_id, source, rejected, turn FROM proposals")}
+    if not again:
+        targets = [t for t in targets if t["id"] not in examined]
+    # never reviewed first, then the longest ago: successive reviews go through everything
+    targets.sort(key=lambda t: examined[t["id"]]["turn"] if t["id"] in examined else -1)
     known = labelled(conn)
     chosen = {t["id"] for t in targets}
     others = [t for t in known if t["id"] not in chosen]
+    # an existing category is judged blind: no alike operation may show it
+    judged = {key(t) for t in targets if t["category"] is not None and not is_placeholder(t["category"])}
     rules = learn(others)
     groups: dict[tuple, list[dict]] = {}
     for tx in targets:
@@ -288,6 +308,11 @@ def propose(
     unknown = []
     for (alike, current, _), ops in groups.items():
         if alike in rules and (current is None or is_placeholder(current)):
+            if llm is None:  # what the LLM proposed and still waits is not given up for a rule
+                ops = [
+                    t for t in ops
+                    if not ((old := examined.get(t["id"])) and old["source"] == "llm" and old["rejected"] == PENDING)
+                ]
             agreed = _store(conn, ops, rules[alike])
             counts["confirmed"] += agreed
             counts["regle"] += len(ops) - agreed
@@ -295,16 +320,22 @@ def propose(
             unknown.append(ops)
     conn.commit()
     if llm is not None:
-        names, examples, context = _pairs(known), _examples(others), get_profile(conn)
+        names, context = _pairs(known), get_profile(conn)
+        examples = _examples([t for t in others if key(t) not in judged])
         asked = unknown[:max_labels]
+        stale = chosen & examined.keys()  # answers given before this run, not yet replaced
         for start in range(0, len(asked), BATCH):
             batch = asked[start : start + BATCH]
-            guesses = ask_llm(llm, [ops[0] for ops in batch], names, examples, proposed=_new_names(conn, names), context=context)
+            guesses = ask_llm(llm, [ops[0] for ops in batch], names, examples, proposed=_new_names(conn, names, stale), context=context)
             for ops in batch:
                 if guess := guesses.get(ops[0]["id"]):
                     agreed = _store(conn, ops, guess)
                     counts["confirmed"] += agreed
                     counts["llm"] += len(ops) - agreed
+                    stale -= {t["id"] for t in ops}
+                else:  # asked without an answer: its turn is over all the same
+                    turn = _next_turn(conn)
+                    conn.executemany("UPDATE proposals SET turn = ? WHERE transaction_id = ?", [(turn, t["id"]) for t in ops])
             conn.commit()
     counts["left"] = len(targets) - counts["regle"] - counts["llm"] - counts["confirmed"]
     return counts
@@ -343,6 +374,20 @@ def differing_ids(conn: sqlite3.Connection) -> list[int]:
 def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
     """Only the proposals waiting for the owner."""
     return [r for r in compared(conn, limit) if r["waiting"]]
+
+
+def fingerprint(proposal: dict) -> str:
+    """What the owner was shown of a proposal, to tell whether it changed since."""
+    text = f"{proposal['category']}\0{proposal['subcategory'] or ''}"
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def unchanged(conn: sqlite3.Connection, ids: list[int], seen: dict[int, str]) -> list[int]:
+    """Those of `ids` whose waiting proposal is still the one seen. Takes the write lock:
+    the decision that follows must commit."""
+    conn.execute("BEGIN IMMEDIATE")
+    current = {r["id"]: fingerprint(r) for r in compared(conn, -1, ids) if r["waiting"]}
+    return [i for i in ids if i in current and current[i] == seen.get(i)]
 
 
 def accept(conn: sqlite3.Connection, ids: list[int]) -> int:

@@ -6,6 +6,7 @@ logged or put in an error message.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -58,7 +59,7 @@ class OpenAI:
                 payload = json.load(response)
         except urllib.error.HTTPError as error:
             raise LLMError(f"the provider answered with HTTP status {error.code}") from None
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             raise LLMError("the provider is unreachable or sent an unreadable answer") from None
         return self._read(payload)
 
