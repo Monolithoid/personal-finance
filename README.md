@@ -78,6 +78,9 @@ The site is in French (code and documentation stay in English).
   accounts 30 days after their last exported balance, counting only the card and the recurring
   operations; money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
+- **Sauvegarde**: download the whole ledger as one SQLite file (**not encrypted**, bank
+  references included) and restore it later (12 MB at most; it replaces everything, the replaced
+  state being kept as `before-restore.sqlite` until the next restore).
 - **Opérations**: filter by account (its cards included), category (or none), dates or label;
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
@@ -144,11 +147,14 @@ personal-finance evaluate --mine          # on your own choices: typed, then acc
 ### Known limits
 
 - If a bank regenerates OFX operation ids on every download, two overlapping OFX exports cannot be matched by id; import them through the CSV profile too, or avoid overlapping ranges.
-- Only the Credit Mutuel CSV layouts have profiles so far.
+- Only the Credit Mutuel CSV layouts are shipped so far.
 
 ## Profiles
 
-A profile (`src/personal_finance/profiles/*.json`) describes one CSV layout: encoding,
-delimiter, date format, decimal separator and column names. Add one per bank or export type.
+Nothing about a bank is written in the code: a profile (`src/personal_finance/profiles/*.json`)
+describes one CSV layout (title, encoding, delimiter, date format, decimal separator, column
+names) and, in `settlement_label_prefixes`, how the bank labels the debit of a deferred-debit
+card statement (these prefixes also apply to OFX files). For another bank, add a file of the
+same shape there, or in `$PERSONAL_FINANCE_DATA/profiles/` without rebuilding.
 
 License: MIT.

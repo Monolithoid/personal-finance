@@ -40,6 +40,8 @@ def _figure(title: str, cents: int, note: str) -> str:
 
 
 def _card_note(due: budget.CardDue) -> str:
+    if not due.statement:
+        return "aucun prélèvement de relevé de carte repéré : rien n’est retiré"
     if due.since is None:
         return f"rien en attente, carte connue jusqu’au {day(due.until.isoformat())}"
     how = "relevé précédent retrouvé au centime" if due.exact else "estimation : relevé précédent non retrouvé"

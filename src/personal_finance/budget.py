@@ -50,6 +50,7 @@ class CardDue:
     since: date | None  # first purchase counted
     until: date  # latest card operation known
     exact: bool  # the last statement was found to the cent in the card operations
+    statement: bool = True  # False: no card debit was ever seen, so nothing is counted
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,7 @@ def card_due(conn: sqlite3.Connection) -> CardDue | None:
     The latest card statement line is looked for in the card operations: the run of
     purchases whose sum is exactly its amount ends where the pending ones start. Without
     an exact run, everything after the statement date is counted, and said to be a guess.
+    Without any statement line (immediate debit, unknown bank), nothing is counted.
     """
     ops = conn.execute(
         """SELECT t.date, t.amount_cents FROM transactions t JOIN accounts a ON a.id = t.account_id
@@ -146,31 +148,33 @@ def card_due(conn: sqlite3.Connection) -> CardDue | None:
         """SELECT t.date, t.amount_cents FROM transactions t JOIN accounts a ON a.id = t.account_id
            WHERE a.kind != 'card' AND t.is_internal = 1 ORDER BY t.date DESC, t.id DESC LIMIT 1"""
     ).fetchone()
+    until = date.fromisoformat(ops[-1]["date"])
+    if statement is None:  # immediate debit, or a bank whose statement line is unknown
+        return CardDue(0, None, until, False, statement=False)
     start, exact = 0, False
-    if statement:
-        sums = [0]
-        for o in ops:
-            sums.append(sums[-1] + o["amount_cents"])
-        end_max = sum(o["date"] <= statement["date"] for o in ops)
-        # latest end first; a run covers at most the two months before the statement
-        floor = (date.fromisoformat(statement["date"]) - timedelta(days=62)).isoformat()
-        for end in range(end_max, 0, -1):
-            if ops[end - 1]["date"] < floor:
-                break
-            if any(
-                sums[end] - sums[begin] == statement["amount_cents"]
-                for begin in range(end - 1, -1, -1)
-                if ops[begin]["date"] >= floor
-            ):
-                start, exact = end, True
-                break
-        if not exact:
-            start = end_max
+    sums = [0]
+    for o in ops:
+        sums.append(sums[-1] + o["amount_cents"])
+    end_max = sum(o["date"] <= statement["date"] for o in ops)
+    # latest end first; a run covers at most the two months before the statement
+    floor = (date.fromisoformat(statement["date"]) - timedelta(days=62)).isoformat()
+    for end in range(end_max, 0, -1):
+        if ops[end - 1]["date"] < floor:
+            break
+        if any(
+            sums[end] - sums[begin] == statement["amount_cents"]
+            for begin in range(end - 1, -1, -1)
+            if ops[begin]["date"] >= floor
+        ):
+            start, exact = end, True
+            break
+    if not exact:
+        start = end_max
     pending = ops[start:]
     return CardDue(
         -sum(o["amount_cents"] for o in pending),
         date.fromisoformat(pending[0]["date"]) if pending else None,
-        date.fromisoformat(ops[-1]["date"]),
+        until,
         exact,
     )
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .importer import import_raw_accounts
 from .models import ImportResult
-from .readers.csv_profile import check_balance_chain, load_profile, read_csv
+from .readers.csv_profile import check_balance_chain, load_profile, read_csv, settlement_prefixes
 from .readers.ofx import read_ofx
 
 
@@ -50,7 +50,7 @@ def import_file(
     """Import an OFX file (profile=None, detected by extension) or a CSV with a profile."""
     path = Path(path)
     if path.suffix.lower() == ".ofx":
-        raw, prefixes, fmt = read_ofx(path), ("RELEVE CARTE",), "ofx"
+        raw, prefixes, fmt = read_ofx(path), settlement_prefixes(), "ofx"
     else:
         if not profile:
             raise ValueError("a CSV import needs a profile (see list_profiles)")

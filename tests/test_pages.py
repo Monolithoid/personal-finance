@@ -46,7 +46,7 @@ def count(data):
     return service.count_transactions(connect(data / "finance.sqlite"))
 
 
-@pytest.mark.parametrize("path", ["/", "/budget", "/transactions", "/import"])
+@pytest.mark.parametrize("path", ["/", "/backup", "/budget", "/transactions", "/import"])
 def test_visitors_are_sent_to_sign_in(data, path):
     r = TestClient(app).get(path, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/signin"

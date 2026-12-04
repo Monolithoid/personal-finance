@@ -7,7 +7,6 @@ import re
 
 MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 KINDS = {"checking": "Compte courant", "card": "Carte", "savings": "Épargne", "other": "Autre"}
-PROFILES = {"credit-mutuel-account": "Crédit Mutuel : compte", "credit-mutuel-card": "Crédit Mutuel : carte"}
 
 _MESSAGES = (
     (r"no operation found in this file", "aucune opération trouvée dans ce fichier"),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from ..models import CARD, CHECKING, RawAccount, RawTransaction
 from ..money import parse_amount_cents
+from ..store import ENV_DATA_DIR, data_dir
 
 _MASKED_CARD = re.compile(r"[X*]{4,}\w+")
 
@@ -26,32 +28,65 @@ class Profile:
     decimal_separator: str
     columns: dict[str, str]
     settlement_label_prefixes: tuple[str, ...] = ()
+    title: str = ""  # shown to the owner
+
+
+def _files() -> dict:
+    """Every known layout by name: the ones shipped, then those the owner put in
+    `<data folder>/profiles/` (which win over a shipped one of the same name)."""
+    folders = [resources.files("personal_finance").joinpath("profiles")]
+    if os.environ.get(ENV_DATA_DIR):
+        try:
+            folders.append(data_dir() / "profiles")
+        except RuntimeError:
+            pass  # a refused data folder is reported when the ledger is opened
+    return {p.name[:-5]: p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.name.endswith(".json")}
 
 
 def load_profile(name_or_path: str) -> Profile:
-    p = Path(name_or_path)
-    if p.suffix == ".json" and p.exists():
-        data = json.loads(p.read_text(encoding="utf-8"))
-    else:
-        res = resources.files("personal_finance").joinpath("profiles", f"{name_or_path}.json")
-        if not res.is_file():
-            raise ValueError(f"unknown profile: {name_or_path}")
-        data = json.loads(res.read_text(encoding="utf-8"))
-    return Profile(
-        name=data["name"],
-        kind=data.get("kind", CHECKING),
-        encoding=data["encoding"],
-        delimiter=data["delimiter"],
-        date_format=data["date_format"],
-        decimal_separator=data.get("decimal_separator", ","),
-        columns=data["columns"],
-        settlement_label_prefixes=tuple(data.get("settlement_label_prefixes", ())),
-    )
+    path = Path(name_or_path)
+    source = path if path.suffix == ".json" and path.exists() else _files().get(name_or_path)
+    if source is None:
+        raise ValueError(f"unknown profile: {name_or_path}")
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+        return Profile(
+            name=data["name"],
+            kind=data.get("kind", CHECKING),
+            encoding=data["encoding"],
+            delimiter=data["delimiter"],
+            date_format=data["date_format"],
+            decimal_separator=data.get("decimal_separator", ","),
+            columns=dict(data["columns"]),
+            settlement_label_prefixes=tuple(data.get("settlement_label_prefixes", ())),
+            title=data.get("title", ""),
+        )
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise ValueError(f"invalid profile: {path.stem if source is path else name_or_path}") from None
 
 
 def list_profiles() -> list[str]:
-    root = resources.files("personal_finance").joinpath("profiles")
-    return sorted(p.name[:-5] for p in root.iterdir() if p.name.endswith(".json"))
+    return sorted(_files())
+
+
+def _usable() -> list[Profile]:
+    found = []
+    for name in list_profiles():
+        try:
+            found.append(load_profile(name))
+        except ValueError:
+            pass  # a broken file of the owner must not stop the others
+    return found
+
+
+def profile_titles() -> dict[str, str]:
+    return {name: name for name in list_profiles()} | {p.name: p.title or p.name for p in _usable()}
+
+
+def settlement_prefixes() -> tuple[str, ...]:
+    """How the known banks label the debit of a card statement, for files (OFX) that
+    carry no layout of their own."""
+    return tuple(sorted({prefix for p in _usable() for prefix in p.settlement_label_prefixes}))
 
 
 def _iso(text: str, fmt: str) -> str:
