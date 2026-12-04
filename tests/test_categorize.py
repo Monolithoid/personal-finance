@@ -1,3 +1,4 @@
+import http.client
 import json
 
 import pytest
@@ -156,12 +157,17 @@ def client(data):
     return c
 
 
+def seen(conn, *ids):
+    """What the list sends back about the proposals it showed."""
+    return [f'{p["id"]}:{categorize.fingerprint(p)}' for p in categorize.compared(conn, -1, list(ids))]
+
+
 def test_site_without_key_uses_rules_only(client, ledger):
     assert "Aucune clé LLM" in client.get("/proposals").text
     r = client.post("/proposals/run", data=RUN)
     assert "1 par les règles, 0 par le LLM" in r.text and "BOULANGERIE EXEMPLE 02/01" in r.text
     number = categorize.pending(ledger)[0]["id"]
-    assert "1 propositions validées" in client.post("/proposals", data={"action": "accept", "ids": [str(number)]}).text
+    assert "1 propositions validées" in client.post("/proposals", data={"action": "accept", "ids": [str(number)], "seen": seen(ledger, number)}).text
     assert service.get_transaction(ledger, number)["category"] == "Courses"
     assert client.post("/proposals", data={"action": "delete"}).status_code == 400
 
@@ -305,7 +311,7 @@ def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
     categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
     assert f'<button name="one" value="{first}">Corriger</button>' in client.get("/transactions").text
     # the browser sends the ticked boxes too: they must be left alone
-    r = client.post("/proposals", data={"one": str(first), "ids": [str(second)]})
+    r = client.post("/proposals", data={"one": str(first), "ids": [str(second)], "seen": seen(ledger, first, second)})
     assert "1 propositions validées" in r.text
     assert service.get_transaction(ledger, first)["category"] == "Loisirs"
     assert service.get_transaction(ledger, second)["category"] == "Divers"
@@ -331,7 +337,8 @@ def test_one_single_view(client, ledger):
     assert "GARAGE INVENTE" in only and "AUTRE INVENTE" not in only and "à corriger (1)" in only
     old = client.get("/proposals", follow_redirects=False)
     assert old.headers["location"] == "/transactions?opinion=waiting"
-    r = client.post("/proposals", data={"one": str(number), "back": "q=GARAGE&page=1&next=//evil"}, follow_redirects=False)
+    r = client.post("/proposals", data={"one": str(number), "seen": seen(ledger, number), "back": "q=GARAGE&page=1&next=//evil"},
+                    follow_redirects=False)
     assert r.headers["location"] == "/transactions?q=GARAGE&page=1&did=accept&done=1"
     assert "1 propositions validées" in client.get(r.headers["location"]).text
     assert "<b>" not in client.get("/transactions", params={"did": "<b>", "done": "<b>"}).text
@@ -469,14 +476,90 @@ def test_review_replaces_waiting_proposals(client, ledger, monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "invented-key")
     monkeypatch.setattr(llm, "OpenAI", lambda: Fake("Loisirs"))
     page = client.post("/proposals/run", data={**RUN, "again": "1"}).text
-    assert '<input type="checkbox" name="again" value="1">' in page  # unticked: the next run continues
+    assert '<input type="checkbox" name="again" value="1" checked>' in page  # the next run goes on reviewing
 
 
 def test_an_older_database_is_migrated(data):
     conn = connect()
     conn.execute("INSERT INTO accounts (label, kind) VALUES ('main', 'checking')")
     conn.execute("ALTER TABLE transactions DROP COLUMN accepted_from")
+    conn.execute("ALTER TABLE proposals DROP COLUMN turn")
     number = add(conn, "ACHAT", "Loisirs", "llm")
     conn.close()
     row = connect().execute("SELECT category_source, accepted_from FROM transactions WHERE id = ?", (number,)).fetchone()
     assert tuple(row) == ("manuel", "llm")
+
+
+@pytest.mark.parametrize("label", ["CB 12/03 X", "RETRAIT 12.03.26 X", "VIR 06 12 34 56 78 X", "VIR +33 6 12 34 56 78 X",
+                                   "CHQ 123 X", "PRLV REF 123-456-789 X", "PRLV RUM ABCDEFGH X", "AB1 X"])
+def test_no_digit_nor_announced_reference_leaves(label):
+    clean = categorize.scrub(label)
+    assert not any(c.isdigit() for c in clean) and "ABCDEFGH" not in clean and clean.endswith("X")
+
+
+def test_a_failed_review_keeps_what_was_there(ledger):
+    categorize.propose(ledger, Fake("Loisirs"))
+    categorize.reject(ledger, [categorize.pending(ledger)[0]["id"]])
+    before = [tuple(r) for r in ledger.execute("SELECT * FROM proposals ORDER BY 1")]
+
+    class Broken:
+        def ask(self, *a):
+            raise llm.LLMError("boom")
+
+    with pytest.raises(llm.LLMError):
+        categorize.propose(ledger, Broken(), categories={service.NO_CATEGORY}, again=True)
+    after = {r["transaction_id"]: (r["category"], r["source"]) for r in ledger.execute("SELECT * FROM proposals")}
+    assert after == {r[0]: (r[1], r[3]) for r in before}
+
+
+def test_successive_reviews_go_through_everything(ledger):
+    for name in ("ALPHA", "BRAVO", "CHARLIE"):
+        add(ledger, name, "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    for _ in range(3):
+        categorize.propose(ledger, Fake("Voiture"), categories={"Divers"}, again=True, max_labels=1)
+    assert [p["category"] for p in categorize.pending(ledger)] == ["Voiture"] * 3
+
+
+def test_an_alike_operation_does_not_show_the_category_judged(ledger):
+    add(ledger, "BOUTIQUE INVENTEE", "Loisirs")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Loisirs"})
+    add(ledger, "BOUTIQUE INVENTEE", "Loisirs")
+    fake = Fake("Divers")
+    categorize.propose(ledger, fake, categories={"Loisirs"})
+    assert "BOUTIQUE" not in json.dumps(json.loads(fake.prompts[0])["examples"])
+
+
+def test_the_example_of_a_label_is_its_usual_filing(ledger):
+    for category in ("Courses", "Courses", "Restaurants"):
+        add(ledger, "ENSEIGNE INVENTEE", category)
+    examples = categorize._examples(categorize.labelled(ledger))
+    assert [e["category"] for e in examples if e["label"] == "ENSEIGNE INVENTEE"] == ["Courses"]
+
+
+def test_a_stale_page_decides_nothing(client, ledger):
+    number = add(ledger, "GARAGE INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    old = seen(ledger, number)
+    assert f'name="seen" value="{old[0]}"' in client.get("/transactions").text
+    categorize.propose(ledger, Fake("Voiture"), categories={"Divers"}, again=True)
+    for action in ("accept", "reject"):
+        r = client.post("/proposals", data={"action": action, "ids": [str(number)], "seen": old})
+        assert "0 propositions" in r.text and "1 laissées de côté" in r.text
+    assert service.get_transaction(ledger, number)["category"] == "Divers" and categorize.count_pending(ledger) == 1
+
+
+def test_profile_page_warns_above_the_text(client, ledger):
+    page = client.get("/profile").text
+    assert page.index("Rappel : ce profil est envoyé") < page.index("<textarea")
+
+
+def test_a_broken_answer_from_the_network_is_an_llm_error(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "invented-key")
+
+    def cut(request, timeout):
+        raise http.client.IncompleteRead(b"")
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", cut)
+    with pytest.raises(llm.LLMError):
+        llm.OpenAI().ask("s", "u", "n", {})
