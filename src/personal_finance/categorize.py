@@ -112,18 +112,33 @@ def is_placeholder(category: str) -> bool:
 
 
 def _operations(conn: sqlite3.Connection, where: str) -> list[dict]:
-    sql = f"""SELECT t.id, t.label, t.amount_cents, t.category, t.subcategory, t.category_source
+    sql = f"""SELECT t.id, t.label, t.amount_cents, t.category, t.subcategory, t.category_source,
+                     t.accepted_from
               FROM transactions t WHERE t.is_internal = 0 AND {where} ORDER BY t.date DESC, t.id DESC"""
     return [dict(r) for r in conn.execute(sql)]
 
 
 def labelled(conn: sqlite3.Connection) -> list[dict]:
-    """Operations with a real category, from the bank, the owner or an accepted proposal."""
+    """Operations with a real category, from the bank or the owner (typed or accepted)."""
     return [t for t in _operations(conn, "t.category IS NOT NULL") if not is_placeholder(t["category"])]
 
 
+def _rank(tx: dict) -> int:
+    """How much a category can be trusted: typed by the owner, accepted by them, the rest."""
+    if tx["category_source"] != "manuel":
+        return 2
+    return 1 if tx["accepted_from"] else 0
+
+
+def _preferred(uses: list[dict]) -> list[dict]:
+    """The uses of the most trusted origin among them."""
+    best = min(map(_rank, uses))
+    return [t for t in uses if _rank(t) == best]
+
+
 def learn(known: list[dict]) -> dict[tuple[str, bool], Guess]:
-    """Rules from known operations; a choice made by hand outweighs the bank's."""
+    """Rules from known operations; the owner's choices outweigh the bank's, and what they
+    typed outweighs what they accepted."""
     seen: dict[tuple[str, bool], list[dict]] = {}
     for tx in known:
         seen.setdefault(key(tx), []).append(tx)
@@ -131,8 +146,7 @@ def learn(known: list[dict]) -> dict[tuple[str, bool], Guess]:
     for k, uses in seen.items():
         if not k[0]:
             continue
-        manual = [t for t in uses if t["category_source"] == "manuel"]
-        uses = manual or uses
+        uses = _preferred(uses)
         (category, subcategory), n = Counter((t["category"], t["subcategory"]) for t in uses).most_common(1)[0]
         if n / len(uses) >= AGREEMENT:
             rules[k] = Guess(category, subcategory, n / len(uses), "regle")
@@ -140,14 +154,16 @@ def learn(known: list[dict]) -> dict[tuple[str, bool], Guess]:
 
 
 def _examples(known: list[dict]) -> list[dict]:
-    """The most frequent labels with their category, one per distinct label."""
-    count = Counter(key(t) for t in known)
-    first = {}
+    """One categorised operation per distinct label: the owner's choices first, then the
+    most frequent labels."""
+    seen: dict[tuple[str, bool], list[dict]] = {}
     for tx in known:
-        first.setdefault(key(tx), tx)
+        seen.setdefault(key(tx), []).append(tx)
+    best = [(_preferred(uses)[0], len(uses)) for uses in seen.values()]
+    best.sort(key=lambda item: (_rank(item[0]), -item[1]))
     return [
-        {"label": scrub(first[k]["label"]), "category": first[k]["category"], "subcategory": first[k]["subcategory"] or ""}
-        for k, _ in count.most_common(MAX_EXAMPLES)
+        {"label": scrub(t["label"]), "category": t["category"], "subcategory": t["subcategory"] or ""}
+        for t, _ in best[:MAX_EXAMPLES]
     ]
 
 
@@ -255,11 +271,10 @@ def propose(
         for t in _operations(conn, "1 = 1")
         if (t["category"] if t["category"] is not None else NO_CATEGORY) in categories
     ]
-    if again:  # forget earlier refusals and confirmations of the selection
-        conn.executemany(
-            "DELETE FROM proposals WHERE transaction_id = ? AND rejected != ?",
-            [(t["id"], PENDING) for t in targets],
-        )
+    if again:  # forget what was said of the selection, waiting proposals included
+        # without an LLM, what it proposed could not be replaced: it is kept
+        kept = "" if llm is not None else f" AND NOT (source = 'llm' AND rejected = {PENDING})"
+        conn.executemany(f"DELETE FROM proposals WHERE transaction_id = ?{kept}", [(t["id"],) for t in targets])
     examined = {r[0] for r in conn.execute("SELECT transaction_id FROM proposals")}
     targets = [t for t in targets if t["id"] not in examined]
     known = labelled(conn)
@@ -331,13 +346,13 @@ def pending(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
 
 
 def accept(conn: sqlite3.Connection, ids: list[int]) -> int:
-    """Apply the proposals the owner accepted, including over an earlier choice. The
-    operation keeps the origin of its new category ('regle' or 'llm')."""
+    """Apply the proposals the owner accepted, including over an earlier choice. It becomes
+    their choice; `accepted_from` remembers who proposed it ('regle' or 'llm')."""
     done = 0
     for number in ids:
         done += conn.execute(
-            """UPDATE transactions SET (category, subcategory, category_source) =
-                 (SELECT category, subcategory, source FROM proposals WHERE transaction_id = ?)
+            """UPDATE transactions SET (category, subcategory, category_source, accepted_from) =
+                 (SELECT category, subcategory, 'manuel', source FROM proposals WHERE transaction_id = ?)
                WHERE id = ? AND id IN (SELECT transaction_id FROM proposals WHERE rejected = 0)""",
             (number, number),
         ).rowcount
@@ -365,16 +380,31 @@ class Score:
     correct: int
 
 
-def evaluate(conn: sqlite3.Connection, llm=None, *, sample: int = 200, seed: int = 0) -> list[Score]:
-    """Measure on operations categorised by the bank or by hand (accepted proposals would
-    flatter their author): hide a random sample, learn from the rest, compare the category
-    (not the subcategory) found with the known one."""
-    known = [t for t in labelled(conn) if t["category_source"] not in ("llm", "regle")]
-    if len(known) < 2:
+def evaluate(conn: sqlite3.Connection, llm=None, *, sample: int = 200, seed: int = 0, truth: str = "all") -> list[Score]:
+    """Hide a random sample of known categories, learn from the rest, compare the category
+    (not the subcategory) found with the known one. `truth` says what is hidden: 'all' (the
+    bank's and those typed by the owner), 'typed' (typed only) or 'accepted' (proposals the
+    owner accepted, which flatter their author). Accepted proposals are never learnt
+    from here."""
+    labels = labelled(conn)
+    known = [t for t in labels if not t["accepted_from"]]
+    if truth == "all":
+        hidden = known
+    elif truth == "typed":
+        hidden = [t for t in known if t["category_source"] == "manuel"]
+    else:
+        hidden = [t for t in labels if t["accepted_from"]]
+    hidden = list(hidden)
+    random.Random(seed).shuffle(hidden)
+    size = min(sample, len(hidden))
+    if truth != "accepted" and len(hidden) == len(known):
+        size = min(sample, len(known) // 2)  # something must be left to learn from
+    test = hidden[: max(size, 0)]
+    tested = {t["id"] for t in test}
+    train = [t for t in (hidden if truth == "all" else known) if t["id"] not in tested]
+    if not test or not train:
         raise ValueError("not enough categorised operations to evaluate")
-    random.Random(seed).shuffle(known)
-    size = max(1, min(sample, len(known) // 2))
-    test, train = known[:size], known[size:]
+    size = len(test)
     rules, categories = learn(train), _pairs(train)
     by_rules = {t["id"]: rules[key(t)] for t in test if key(t) in rules}
     runs = [("rules", by_rules)]

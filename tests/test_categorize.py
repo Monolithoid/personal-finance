@@ -85,7 +85,7 @@ def test_accept_reject_and_manual_wins(ledger):
     assert categorize.accept(ledger, [c]) == 0
     assert categorize.count_pending(ledger) == 0
     assert service.get_transaction(ledger, a)["category"] == "A la main"
-    assert service.get_transaction(ledger, b)["category_source"] in ("regle", "llm")
+    assert service.get_transaction(ledger, b)["category_source"] == "manuel"
     assert categorize.propose(ledger, Fake())["llm"] == 0  # the rejected one is not asked again
 
 
@@ -224,9 +224,10 @@ def test_recheck_a_chosen_category(ledger):
     assert all(p["current"] == "Divers" and p["differs"] for p in categorize.pending(ledger))
     assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"})["targets"] == 0
     categorize.reject(ledger, [wrong])
-    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"}, again=True)["targets"] == 2  # the pending one is not asked twice
+    assert categorize.propose(ledger, fake, categories={"Loisirs", "Divers"}, again=True)["targets"] == 3  # waiting ones are asked again
+    assert {p["id"] for p in categorize.pending(ledger)} == {wrong, mine}
     assert categorize.accept(ledger, [wrong, agrees, mine]) == 2
-    assert service.get_transaction(ledger, mine)["category_source"] == "llm"
+    assert service.get_transaction(ledger, mine)["category_source"] == "manuel"
     assert service.get_transaction(ledger, wrong)["category"] == "Loisirs"
 
 
@@ -285,9 +286,15 @@ def test_a_choice_by_hand_closes_proposals(ledger):
     assert categorize.propose(ledger, Fake("Loisirs"), categories={"A la main"})["llm"] == 1  # asked on demand
 
 
+def proposed(conn, number, category="Loisirs", source="llm"):
+    conn.execute("INSERT INTO proposals (transaction_id, category, source, confidence) VALUES (?, ?, ?, 0.95)",
+                 (number, category, source))
+    return number
+
+
 def test_accepted_proposals_are_not_used_as_truth(ledger):
     for i in range(10):
-        add(ledger, f"ACHAT {i}", "Loisirs", "llm")
+        categorize.accept(ledger, [proposed(ledger, add(ledger, f"ACHAT {i}", None, None))])
     with pytest.raises(ValueError):
         categorize.evaluate(ledger)  # only one operation comes from the bank
 
@@ -416,3 +423,60 @@ def test_a_hidden_spinner_waits_for_the_run(client, ledger):
     form = page.split('action="/proposals/run"')[1].split("</form>")[0]
     assert '<p class="wait" role="status" hidden><span class="spinner"' in form
     assert ".wait" in client.get("/static/filters.js").text
+
+
+def test_an_accepted_proposal_is_the_owners_choice_below_a_typed_one(ledger):
+    for _ in range(3):
+        add(ledger, "GARAGE INVENTE", "Divers")
+    accepted = proposed(ledger, add(ledger, "GARAGE INVENTE", "Divers"), "Voiture")
+    categorize.accept(ledger, [accepted])
+    known = categorize.labelled(ledger)
+    rule = categorize.key({"label": "GARAGE INVENTE", "amount_cents": -1})
+    assert categorize.learn(known)[rule].category == "Voiture"
+    assert categorize._examples(known)[0]["category"] == "Voiture"  # before more frequent labels of the bank
+    typed = add(ledger, "GARAGE INVENTE", "Divers")
+    assert service.get_transaction(ledger, typed)["same_label"] == 4
+    service.set_category(ledger, typed, "Atelier", same_label=True)  # replaces the accepted one too
+    row = ledger.execute("SELECT category, accepted_from FROM transactions WHERE id = ?", (accepted,)).fetchone()
+    assert tuple(row) == ("Atelier", None)
+
+
+def test_evaluation_on_the_owners_choices(ledger, capsys):
+    for i in range(3):
+        add(ledger, "CINEMA INVENTE", "Loisirs", "manuel")
+        categorize.accept(ledger, [proposed(ledger, add(ledger, "GARAGE INVENTE", None, None), "Voiture")])
+    for truth in ("typed", "accepted"):
+        assert categorize.evaluate(ledger, Fake("Loisirs"), truth=truth)[0].total == 3
+    assert cli.main(["evaluate", "--mine", "--no-llm"]) == 0
+    out = capsys.readouterr().out
+    assert "categories you typed:" in out and "proposals you accepted" in out
+
+
+def test_only_rules_come_ticked(client, ledger):
+    llm_one = proposed(ledger, add(ledger, "MYSTERE EXEMPLE", None, None))
+    rule = proposed(ledger, add(ledger, "AUTRE EXEMPLE", None, None), source="regle")
+    ledger.commit()
+    page = client.get("/transactions").text
+    assert f'value="{llm_one}" aria-label="Choisir">' in page and f'value="{rule}" aria-label="Choisir" checked>' in page
+
+
+def test_review_replaces_waiting_proposals(client, ledger, monkeypatch):
+    categorize.propose(ledger, Fake("Loisirs"))
+    categorize.propose(ledger, Fake("Voiture"), again=True)
+    assert {p["category"] for p in categorize.pending(ledger) if p["source"] == "llm"} == {"Voiture"}
+    categorize.propose(ledger, again=True)  # without an LLM its proposals stay
+    assert categorize.count_pending(ledger) == 3
+    monkeypatch.setenv("LLM_API_KEY", "invented-key")
+    monkeypatch.setattr(llm, "OpenAI", lambda: Fake("Loisirs"))
+    page = client.post("/proposals/run", data={**RUN, "again": "1"}).text
+    assert '<input type="checkbox" name="again" value="1">' in page  # unticked: the next run continues
+
+
+def test_an_older_database_is_migrated(data):
+    conn = connect()
+    conn.execute("INSERT INTO accounts (label, kind) VALUES ('main', 'checking')")
+    conn.execute("ALTER TABLE transactions DROP COLUMN accepted_from")
+    number = add(conn, "ACHAT", "Loisirs", "llm")
+    conn.close()
+    row = connect().execute("SELECT category_source, accepted_from FROM transactions WHERE id = ?", (number,)).fetchone()
+    assert tuple(row) == ("manuel", "llm")

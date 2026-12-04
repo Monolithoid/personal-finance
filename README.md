@@ -92,13 +92,16 @@ be checked too.
 
 The list shows the current category ("Moi") beside the guess; the
 "Avis" filter keeps the lines to correct, or only the disagreements. Agreements are only recorded;
-disagreements are in red and never ticked in advance. An existing category is judged by the
+disagreements are in red. Only proposals of the rules come ticked, never those of the LLM nor a
+replacement. An existing category is judged by the
 LLM alone, which is not shown it. Where there is none, rules learnt from the other
-operations come first (a choice made by hand outweighs the bank's), then an OpenAI model
+operations come first (your choices outweigh the bank's, what you typed outweighs what you accepted;
+the same order picks the examples sent to the LLM), then an OpenAI model
 for the labels the rules do not know (at most 120 distinct labels per run). The LLM is not bound by your categories: it may suggest a clearer one (marked as new).
 `evaluate` asks it to keep to the existing names, the only ones it can be scored on. Nothing changes
-until you accept ("Corriger" takes the proposal of one line as your category); setting a
-category by hand closes its proposal.
+until you accept ("Corriger" takes the proposal of one line as your category); an accepted proposal
+counts as your choice, and setting a category by hand closes its proposal. Operations already examined
+are skipped unless you ask to review them too, which also replaces the proposals still waiting.
 
 The owner can describe their life (children, car, usual shops…) on the **Mon profil**
 page; it is kept in the private database and sent with every request.
@@ -113,6 +116,7 @@ Measure it on your own history before trusting it:
 ```bash
 personal-finance evaluate --no-llm        # rules only, nothing sent
 personal-finance evaluate --sample 200    # rules, LLM, LLM with examples, combined
+personal-finance evaluate --mine          # on your own choices: typed, then accepted
 ```
 
 ## How the import works

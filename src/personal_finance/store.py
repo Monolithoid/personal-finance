@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     category        TEXT,
     subcategory     TEXT,
     category_source TEXT CHECK (category_source IN ('banque', 'regle', 'llm', 'manuel')),
+    accepted_from   TEXT,                 -- 'regle' | 'llm': a choice of the owner made by accepting a proposal
     balance_cents   INTEGER,
     is_internal     INTEGER NOT NULL DEFAULT 0  -- card settlement etc.: not spending
 );
@@ -77,4 +78,24 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring a database of an earlier version up to date."""
+
+    def outdated() -> bool:
+        return all(r["name"] != "accepted_from" for r in conn.execute("PRAGMA table_info(transactions)"))
+
+    if not outdated():
+        return
+    conn.execute("BEGIN IMMEDIATE")  # one connection migrates, the others wait then see it done
+    with conn:
+        if outdated():
+            conn.execute("ALTER TABLE transactions ADD COLUMN accepted_from TEXT")
+            # accepted proposals used to keep their author as origin
+            conn.execute(
+                """UPDATE transactions SET accepted_from = category_source, category_source = 'manuel'
+                   WHERE category_source IN ('regle', 'llm')"""
+            )
