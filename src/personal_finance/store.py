@@ -77,11 +77,16 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "finance.sqlite"
     conn = sqlite3.connect(path)
+    prepare(conn)
+    return conn
+
+
+def prepare(conn: sqlite3.Connection) -> None:
+    """Settings of a connection, missing tables, and changes since earlier versions."""
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
     _migrate(conn)
-    return conn
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:

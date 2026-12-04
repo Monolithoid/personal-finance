@@ -74,6 +74,13 @@ def test_card_owed_is_a_guess_when_the_statement_is_not_found(conn, tmp_path):
     assert (due.cents, due.exact) == (700, False)
 
 
+def test_a_card_never_seen_debited_owes_nothing(conn, tmp_path):
+    cards = [("03/02/2026", "ACHAT D", "-7,00", synth.CARD, "Divers", "Divers")]
+    load(conn, tmp_path, [row("31/01/2026", "AUTRE", "-1,00")], cards)
+    due = budget.card_due(conn)
+    assert (due.cents, due.statement) == (0, False)
+
+
 def test_only_complete_months(conn, tmp_path):
     load(conn, tmp_path, HISTORY)
     months = budget.months_overview(conn)

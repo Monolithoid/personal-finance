@@ -22,10 +22,10 @@ from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import categorize, llm, service
-from ..readers.csv_profile import list_profiles
+from ..readers.csv_profile import list_profiles, profile_titles
 from ..store import connect
 from .categories import Palette, spending_charts
-from .french import KINDS, PROFILES, day, euros, message, month
+from .french import KINDS, day, euros, message, month
 from .layout import page
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
@@ -486,7 +486,7 @@ def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
     with closing(connect()) as conn:
         labels = [a["label"] for a in service.list_accounts(conn) if not a["parent"]]
     suggestions = "".join(f'<option value="{escape(v)}">' for v in labels)
-    profiles = _options(list_profiles(), "", "aucun (fichier OFX)", PROFILES)
+    profiles = _options(list_profiles(), "", "aucun (fichier OFX)", profile_titles())
     body = (
         f"{notice}"
         '<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">'
