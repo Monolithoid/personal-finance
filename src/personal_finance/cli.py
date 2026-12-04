@@ -36,12 +36,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("categorize", help="propose categories (rules, then the LLM if LLM_API_KEY is set)")
     p.add_argument("--category", action="append", help=f"category to check, repeatable ('{service.NO_CATEGORY}': without one)")
-    p.add_argument("--again", action="store_true", help="also operations already confirmed or rejected")
+    p.add_argument("--again", action="store_true", help="also operations already examined, waiting proposals included")
 
     p = sub.add_parser("evaluate", help="measure rules and LLM on operations already categorised")
     p.add_argument("--sample", type=int, default=200, help="operations hidden then guessed")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-llm", action="store_true", help="rules only, nothing is sent")
+    p.add_argument("--mine", action="store_true", help="measure on your own choices only, typed then accepted")
 
     args = ap.parse_args(argv)
     try:
@@ -68,9 +69,20 @@ def main(argv: list[str] | None = None) -> int:
             client = None if args.no_llm or not llm.configured() else llm.OpenAI()
             if client is None:
                 print("rules only: nothing is sent to a provider")
-            for s in categorize.evaluate(conn, client, sample=args.sample, seed=args.seed):
-                right = f"{s.correct / s.answered:.0%}" if s.answered else "-"
-                print(f"{s.name:<28} answered {s.answered}/{s.total}, right when answering {right}, right overall {s.correct / s.total:.0%}")
+            truths = {"typed": "categories you typed", "accepted": "proposals you accepted (flatters their author)"}
+            for truth, title in (truths.items() if args.mine else [("all", None)]):
+                try:
+                    scores = categorize.evaluate(conn, client, sample=args.sample, seed=args.seed, truth=truth)
+                except ValueError as exc:
+                    if title is None:
+                        raise
+                    print(f"{title}: {exc}")
+                    continue
+                if title:
+                    print(f"{title}:")
+                for s in scores:
+                    right = f"{s.correct / s.answered:.0%}" if s.answered else "-"
+                    print(f"{s.name:<28} answered {s.answered}/{s.total}, right when answering {right}, right overall {s.correct / s.total:.0%}")
             if client:
                 print(f"model {client.model}: {client.input_tokens} input tokens, {client.output_tokens} output tokens")
         elif args.cmd == "list":

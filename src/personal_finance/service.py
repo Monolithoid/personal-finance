@@ -274,12 +274,13 @@ def latest_month_totals(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:
 
 def get_transaction(conn: sqlite3.Connection, transaction_id: int) -> dict | None:
     """One operation, with the number of others carrying exactly the same label that a
-    manual choice could be extended to (those not already categorised by hand)."""
+    manual choice could be extended to (those not already categorised by hand; accepting a
+    proposal is not typing it)."""
     row = conn.execute(
         """SELECT t.id, t.date, t.label, t.amount_cents, t.category, t.subcategory,
                   t.category_source, t.is_internal, a.label AS account,
                   (SELECT COUNT(*) FROM transactions o WHERE o.label = t.label AND o.id != t.id
-                   AND o.category_source IS NOT 'manuel') AS same_label
+                   AND (o.category_source IS NOT 'manuel' OR o.accepted_from IS NOT NULL)) AS same_label
            FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?""",
         (transaction_id,),
     ).fetchone()
@@ -310,9 +311,10 @@ def set_category(
     """Manual categorisation: kept over any later import or automatic proposal.
 
     `same_label` extends it to the operations with exactly the same label, except those
-    already categorised by hand. Returns the number of operations changed."""
+    already categorised by hand (accepted proposals are replaced). Returns the number of operations changed."""
     cur = conn.execute(
-        "UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel' WHERE id = ?",
+        """UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel', accepted_from = NULL
+           WHERE id = ?""",
         (category, subcategory, transaction_id),
     )
     if cur.rowcount == 0:
@@ -320,9 +322,9 @@ def set_category(
     changed = 1
     if same_label:
         changed += conn.execute(
-            """UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel'
+            """UPDATE transactions SET category = ?, subcategory = ?, category_source = 'manuel', accepted_from = NULL
                WHERE label = (SELECT label FROM transactions WHERE id = ?) AND id != ?
-               AND category_source IS NOT 'manuel'""",
+               AND (category_source IS NOT 'manuel' OR accepted_from IS NOT NULL)""",
             (category, subcategory, transaction_id, transaction_id),
         ).rowcount
     # a choice made by hand closes what was proposed for these operations

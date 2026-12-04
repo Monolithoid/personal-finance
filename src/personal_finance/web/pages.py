@@ -32,7 +32,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the contai
 PAGE_SIZE = 50
 DEFAULT_REMINDER_DAYS = 35
 MAX_NAME = categorize.MAX_NAME  # characters of a category or subcategory
-SURE = 0.8  # proposals at least this sure come already ticked
+SURE = 0.8  # proposals of a rule at least this sure come already ticked
 _running = threading.Lock()
 FILTER_KEYS = ("account", "category", "since", "until", "q", "opinion", "page")
 DECISIONS = {"accept": "validées", "reject": "rejetées"}
@@ -145,8 +145,8 @@ def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
     )
     if not p["waiting"]:
         return '<span aria-label="accord">✓</span>', text, ""
-    # replacing a real category is never ticked in advance
-    checked = " checked" if p["confidence"] >= SURE and not p["differs"] else ""
+    # neither the LLM's proposals nor the replacement of a real category are ticked in advance
+    checked = " checked" if p["source"] == "regle" and p["confidence"] >= SURE and not p["differs"] else ""
     box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
     return box, text, f'<button name="one" value="{p["id"]}">Corriger</button>'
 
@@ -185,7 +185,7 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
         f'<form class="run" method="post" action="/proposals/run">{setup}<fieldset><legend>Catégories à vérifier</legend>'
         f'<div class="choices">{boxes}</div></fieldset>'
         f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
-        "Revoir aussi les opérations déjà examinées (confirmées ou rejetées)</label>"
+        "Revoir aussi les opérations déjà examinées (en attente, confirmées ou rejetées)</label>"
         '<p><button class="primary">Proposer des catégories</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours, cela peut prendre quelques minutes. Gardez cette page ouverte.</p></form></details>"
@@ -386,10 +386,11 @@ def proposals() -> Response:
 def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HTMLResponse:
     selected = set(categories)
 
-    def show(kind: str, text: str, status: int = 200, query: dict[str, str] | None = None) -> HTMLResponse:
+    def show(kind: str, text: str, status: int = 200, query: dict[str, str] | None = None,
+             keep_again: bool = True) -> HTMLResponse:
         role = "status" if kind == "notice" else "alert"
         return _list_page(query or {}, notice=f'<p class="{kind}" role="{role}">{text}</p>', status=status,
-                          selected=selected, again=bool(again), run_open=True)
+                          selected=selected, again=keep_again and bool(again), run_open=True)
 
     if not selected:
         return show("alert", "Choisissez au moins une catégorie à vérifier.", 400)
@@ -414,6 +415,7 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
         f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
         "(relancez pour continuer).",
         query={"opinion": "waiting"} if found else None,
+        keep_again=False,  # running again must continue with what is left, not start over
     )
 
 
