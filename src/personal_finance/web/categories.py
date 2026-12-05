@@ -40,9 +40,10 @@ def _legend_item(name: str, css: str) -> str:
 
 
 def spending_charts(
-    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette
+    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette, chosen: str
 ) -> str:
-    """Money in beside the spending stacked by category, per month."""
+    """Money in beside the spending stacked by category, per month. Each month links to its
+    spending by category; `chosen` is the one shown there."""
     if not months:
         return ""
     stacks = [(key, palette.groups(totals), income.get(key, 0)) for key, totals in months]
@@ -65,9 +66,12 @@ def spending_charts(
                 f'<rect class="{css}" x="16" y="{y:.1f}" width="14" height="{max(height - 2, 1):.1f}">'
                 f"<title>{escape(month(key))} · {escape(name)} : {euros(cents)}</title></rect>"
             )
+        current = ' aria-current="true"' if key == chosen else ""
+        told = f"{month(key)} : rentrées {euros(got)}, dépenses {euros(total)}. Voir par catégorie"
         columns.append(
-            f'<div class="column"><svg width="30" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
-            f'<span class="value">{MONTHS[int(key[5:]) - 1]}</span></div>'
+            f'<a class="column" href="/?month={key}#month" aria-label="{escape(told)}"{current}>'
+            f'<svg width="30" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
+            f'<span class="value">{MONTHS[int(key[5:]) - 1]}</span></a>'
         )
         table.append(
             f'<tr><th scope="row">{escape(month(key))}</th><td class="amount">{euros(got)}</td>'
@@ -80,23 +84,50 @@ def spending_charts(
         f'<section class="panel"><h2>Rentrées et dépenses sur {len(months)} mois</h2>'
         f'<div class="scroll recent"><div class="timeline">{"".join(columns)}</div></div>'
         f'<p class="legend">{keys}</p>'
-        f'<p class="muted">Échelle : la plus haute barre vaut {euros(top)}. Le dernier mois peut être incomplet.</p>'
+        f'<p class="muted">Échelle : la plus haute barre vaut {euros(top)}. Le dernier mois peut être incomplet. Cliquez sur un mois pour voir ses dépenses par catégorie.</p>'
         f'<details><summary>Totaux en tableau</summary><div class="scroll"><table><thead><tr>{head}</tr></thead>'
         f'<tbody>{"".join(table)}</tbody></table></div></details></section>'
     )
 
 
-def category_bars(totals: dict[str | None, int], palette: Palette) -> str:
-    """The spending of one month, one bar per hue."""
-    groups = palette.groups(totals)
-    biggest = max(cents for _, _, cents in groups)
-    if not biggest:
+def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict[str, int]) -> str:
+    """The spending of one month: one bar per category with a target, which shows what is
+    left of it or by how much it is passed, one per other hue, and the rest as "Autres"."""
+    shown = {name: palette.css(name) for name in targets}
+    shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
+    rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
+    rest = sum(cents for name, cents in totals.items() if name not in shown)
+    if rest:
+        rows.append(("Autres", OTHER, rest, None))
+    if not rows:
         return "<p>Aucune dépense ce mois-là.</p>"
-    rows = "".join(
-        f'<li><span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
-        f'<svg width="100%" height="12" aria-hidden="true"><rect class="{css}" width="{cents * 100 / biggest:.1f}%" height="12" rx="3"/></svg>'
-        f'<span class="amount">{euros(cents)}</span></li>'
-        for name, css, cents in sorted(groups, key=lambda g: (g[1] == OTHER, -g[2]))
-        if cents
-    )
-    return f'<ul class="bars">{rows}</ul>'
+    rows.sort(key=lambda r: (r[0] == "Autres" and r[1] == OTHER, -r[2], r[0]))
+    biggest = max(max(spent, target or 0) for _, _, spent, target in rows) or 1
+
+    def part(css: str, start: int, cents: int, told: str) -> str:
+        if cents <= 0:
+            return ""
+        gap = ' transform="translate(2)"' if start else ""
+        return (f'<rect class="{css}" x="{start * 100 / biggest:.1f}%" width="{cents * 100 / biggest:.1f}%" '
+                f'height="12" rx="3"{gap}><title>{escape(told)}</title></rect>')
+
+    items = ""
+    for name, css, spent, target in rows:
+        within = spent if target is None else min(spent, target)
+        bar = part(css, 0, within, f"{name} · dépensé : {euros(spent)}")
+        note = ""
+        if target is not None:
+            left = target - spent
+            told = f"reste {euros(left)}" if left >= 0 else f"dépassement de {euros(-left)}"
+            bar += part("left" if left >= 0 else "over", within, abs(left), f"{name} · {told}")
+            note = f'<small class="goal">Objectif {euros(target)} · {"<strong>" if left < 0 else ""}{told}{"</strong>" if left < 0 else ""}</small>'
+        items += (
+            f'<li><span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
+            f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
+            f'<span class="amount">{euros(spent)}</span>{note}</li>'
+        )
+    keys = ""
+    if targets:
+        keys = (f'<p class="legend">{_legend_item("Reste sur l’objectif", "left")}'
+                f'{_legend_item("Dépassement", "over")}</p>')
+    return f'<ul class="bars">{items}</ul>{keys}'

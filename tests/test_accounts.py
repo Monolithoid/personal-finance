@@ -1,4 +1,4 @@
-from personal_finance import checks, service
+from personal_finance import advice, checks, service
 from personal_finance.store import connect
 
 from test_budget import HISTORY, load, row
@@ -29,10 +29,25 @@ def test_accounts_page(client, data, tmp_path):
     home = client.get("/").text
     assert "Total des soldes" in home and "Reste après" not in home and 'class="subcards"' in home and "sur 4 mois" in home
     assert "Solde en fin de mois : main" in home and 'value="2026-04" selected' in home
-    assert 'value="2026-01" selected' in client.get("/", params={"month": "2026-01"}).text
+    january = client.get("/", params={"month": "2026-01"}).text
+    assert 'value="2026-01" selected' in january and 'href="/?month=2026-02#month"' in january
+    assert january.count('aria-current="true"') == 1
     assert 'value="2026-04" selected' in client.get("/", params={"month": "<x>"}).text
     form = {"account": "main", "name": "<courant>"}
     assert client.post("/accounts/rename", data=form, follow_redirects=False).status_code == 303
     assert "&lt;courant&gt;" in client.get("/").text and "<courant>" not in client.get("/").text
     assert "inconnu" in client.post("/accounts/rename", data=form).text
     assert client.post("/accounts/rename", data={"account": "<courant>", "name": " "}).status_code == 400
+
+
+def test_targets_beside_the_spending(client, data, tmp_path):
+    conn = connect(data / "finance.sqlite")
+    load(conn, tmp_path, HISTORY)  # "Divers": 90 € in March, 3 € in April
+    assert "Aucun objectif" in client.get("/").text
+    advice.set_target(conn, "Divers", 5000)
+    advice.set_target(conn, "Vacances", 2000)  # nothing spent: still shown
+    april = client.get("/").text
+    assert "reste 47,00\xa0€" in april and 'class="left"' in april and 'class="over"' not in april
+    assert "Vacances" in april and "reste 20,00\xa0€" in april
+    march = client.get("/", params={"month": "2026-03"}).text
+    assert "dépassement de 40,00\xa0€" in march and 'class="over"' in march and "1 dépassée." in march
