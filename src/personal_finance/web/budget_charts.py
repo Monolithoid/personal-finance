@@ -73,11 +73,11 @@ def balance_chart(start: date, series: list[tuple[str, str, list[int]]]) -> str:
     marks = f'<line class="zero" x1="0" x2="{LINE_WIDTH}" y1="{y(0):.1f}" y2="{y(0):.1f}"/>'
     for name, css, points in series:
         path = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(points))
-        marks += f'<polyline class="line {css}" points="{path}"/>'
+        marks += f'<polyline class="line {css}" fill="none" points="{path}"/>'
     width = LINE_WIDTH / (days or 1)
     for i in range(days + 1):  # a whole column answers the pointer, not only the line
         told = " · ".join(f"{name} : {euros(points[i])}" for name, _, points in series)
-        marks += (f'<rect class="hit" x="{x(i) - width / 2:.1f}" y="0" width="{width:.1f}" height="{HEIGHT}">'
+        marks += (f'<rect class="hit" fill="transparent" x="{x(i) - width / 2:.1f}" y="0" width="{width:.1f}" height="{HEIGHT}">'
                   f"<title>{day((start + timedelta(days=i)).isoformat())} · {escape(told)}</title></rect>")
     ends = "".join(
         f"<li>{escape(name)} : au plus bas {euros(min(points))}, à la fin {euros(points[-1])}</li>"
