@@ -185,7 +185,7 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
     )
     return (
         f'<details class="panel"{" open" if open_ else ""}><summary>Demander l’avis du LLM</summary>'
-        f'<form class="run" method="post" action="/proposals/run">{setup}<fieldset><legend>Catégories à vérifier</legend>'
+        f'<form class="run" method="post" action="/proposals/run" data-wait>{setup}<fieldset><legend>Catégories à vérifier</legend>'
         f'<div class="choices">{boxes}</div></fieldset>'
         f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
         "Revoir aussi les opérations déjà examinées (en attente, confirmées ou rejetées)</label>"
@@ -279,7 +279,7 @@ def _list_page(
 
     pager = _pager(number, pages, total, link)
     run = _run_form(choices, selected, again, run_open)
-    script = '<script src="/static/filters.js" defer></script>'
+    script = '<script src="/static/filters.js" defer></script><script src="/static/wait.js" defer></script>'
     body = f"{notice}{run}{form}{pager}{table}{pager}{script}"
     return HTMLResponse(page("Opérations", body, "/transactions"), status_code=status)
 

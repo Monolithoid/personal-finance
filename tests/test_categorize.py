@@ -429,7 +429,7 @@ def test_a_hidden_spinner_waits_for_the_run(client, ledger):
     page = client.get("/transactions").text
     form = page.split('action="/proposals/run"')[1].split("</form>")[0]
     assert '<p class="wait" role="status" hidden><span class="spinner"' in form
-    assert ".wait" in client.get("/static/filters.js").text
+    assert "data-wait" in form and ".wait" in client.get("/static/wait.js").text
 
 
 def test_an_accepted_proposal_is_the_owners_choice_below_a_typed_one(ledger):

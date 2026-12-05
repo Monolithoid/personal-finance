@@ -22,17 +22,6 @@
     address.searchParams.delete("done");
     history.replaceState(null, "", address);
   }
-  // Asking the LLM takes a while: say so, and keep the button from being pressed twice.
-  const run = document.querySelector('form[action="/proposals/run"]');
-  if (run) {
-    const waiting = (busy) => {
-      run.querySelector(".wait").hidden = !busy;
-      run.querySelector("button").disabled = busy;
-    };
-    run.addEventListener("submit", () => waiting(true));
-    addEventListener("pageshow", () => waiting(false)); // back to a page kept in memory
-  }
-
   document.querySelector("form.decide")?.addEventListener("submit", () => {
     sessionStorage.setItem(KEY, String(scrollY));
   });

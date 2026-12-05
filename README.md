@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Planned: operation checks, advice, child support recap for the tax return.
+file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request). Planned: advice, child support recap for the tax return.
 
 ## Quick start
 
@@ -78,6 +78,12 @@ The site is in French (code and documentation stay in English).
   accounts 30 days after their last exported balance, counting only the card and the recurring
   operations; money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
+- **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
+  rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
+  usual one for that payee, a new payee (on a card, only for a large amount), a regular income more
+  than a week late. Each is marked "normal" or "to check" (the latter stays listed). On request, with
+  an optional instruction, the LLM gives an opinion: it receives the findings not marked normal
+  (scrubbed labels, amounts, gaps in days), the instruction and your profile, and marks nothing.
 - **Sauvegarde**: download the whole ledger as one SQLite file (**not encrypted**, bank
   references included) and restore it later (12 MB at most; it replaces everything, the replaced
   state being kept as `before-restore.sqlite` until the next restore).
