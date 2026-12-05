@@ -58,7 +58,8 @@ def test_pages(client, data, tmp_path, monkeypatch):
     assert client.post("/advice", data={"price": "-1"}).status_code == 400
     form = {"category": ["Divers"], "was": [""], "target": ["25"], "save": "1"}
     assert client.post("/advice/targets", data=form, follow_redirects=False).status_code == 303
-    assert 'value="25,00"' in client.get("/advice").text
+    shown = client.get("/advice").text
+    assert 'value="25,00"' in shown and 'aria-hidden="true"></span>Divers</span>' in shown
     assert client.post("/advice/targets", data={**form, "target": ["x"]}).status_code == 400
     monkeypatch.setenv("LLM_API_KEY", "invented")
     monkeypatch.setattr(llm, "OpenAI", Fake)
