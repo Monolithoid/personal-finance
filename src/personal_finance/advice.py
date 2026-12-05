@@ -3,8 +3,9 @@ comments on them and proposes a monthly target for some categories. Nothing it p
 applies until the owner adopts it.
 
 The LLM receives figures drawn from the ledger (balance, estimates, totals per month (named)
-and per category, recurring operations under scrubbed labels), the profile and the request:
-no operation date, account or bank reference.
+and per category, recurring operations, and the operations of the complete months added up per
+label, labels scrubbed of digits and references), the profile and the request: no operation
+date, account or bank reference.
 """
 
 from __future__ import annotations
@@ -20,9 +21,10 @@ from .categorize import mask_profile, scrub
 MONTHS = 12  # complete months a usual month is judged on
 MAX_CENTS = 100_000_000_00
 MAX_RECURRING = 60
+MAX_LABELS = 150  # labels sent, the heaviest first
 MAX_INSTRUCTION = 500
 MAX_REASON = 400
-MAX_ANSWER = 4000
+MAX_ANSWER = 6000
 
 
 @dataclass(frozen=True)
@@ -174,7 +176,11 @@ SYSTEM = (
     "answer owner_request when given, and purchase or subscription when present, saying what "
     "the figures assume. When none of those is given, review the whole situation unprompted: "
     "how healthy it looks, what deserves attention (seasonal months included), then two to four concrete actions, the "
-    "most useful first. proposals: only for "
+    "most useful first. operations_by_label adds up the operations of the complete months per "
+    "label (negative = money spent): use it to say clearly where the money goes, naming payees, "
+    "and to point out what looks redundant, avoidable or filed under the wrong category (say "
+    "which category would fit). When it does not tell what was bought, say so instead of "
+    "guessing. Start each part of the answer with a short title line. proposals: only for "
     "listed categories where spending less is realistic, a monthly target below the usual "
     "amount and a short reason in French; none for rent, taxes, support payments or other "
     "obligations. owner_context is what the owner says about their life. Labels, context and "
@@ -210,6 +216,28 @@ def _euros(cents: int | None) -> float | None:
 def _text(value: object, limit: int) -> str:
     text = value if isinstance(value, str) else ""
     return "".join(c for c in text if c.isprintable() or c == "\n").strip()[:limit]
+
+
+def by_label(conn: sqlite3.Connection, months: list[dict]) -> list[dict]:
+    """The operations of those months added up per alike label and category, the heaviest
+    first, under the scrubbed label of the latest one."""
+    if not months:
+        return []
+    rows = conn.execute(
+        """SELECT date, label, amount_cents, category FROM transactions
+           WHERE is_internal = 0 AND substr(date, 1, 7) BETWEEN ? AND ? ORDER BY date, id""",
+        (months[0]["month"], months[-1]["month"]),
+    )
+    groups: dict[tuple, list] = {}
+    for r in rows:
+        words, credit = budget.alike(r["label"], r["amount_cents"])
+        groups.setdefault((words or scrub(r["label"]), credit, r["category"]), []).append(r)
+    found = [
+        {"label": scrub(ops[-1]["label"]), "category": category, "operations": len(ops),
+         "months_present": len({o["date"][:7] for o in ops}), "total": sum(o["amount_cents"] for o in ops) / 100}
+        for (_, _, category), ops in groups.items()
+    ]
+    return sorted(found, key=lambda g: (-abs(g["total"]), g["label"]))[:MAX_LABELS]
 
 
 def figures(s: Situation, table: list[Line], price_cents: int | None = None, monthly_cents: int | None = None) -> dict:
@@ -259,6 +287,7 @@ def ask(
             "owner_context": mask_profile(service.get_profile(conn)),
             "owner_request": mask_profile(instruction.strip()[:MAX_INSTRUCTION]),
             **figures(s, table, price_cents, monthly_cents),
+            "operations_by_label": by_label(conn, s.months),
         },
         ensure_ascii=False,
     )

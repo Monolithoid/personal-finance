@@ -21,6 +21,12 @@ _running = threading.Lock()
 
 router = APIRouter()
 
+_SENT = (
+    "solde, carte à débiter, estimations, totaux par mois (nommés) et par catégorie, opérations récurrentes "
+    f"et les {advice.MAX_LABELS} libellés les plus lourds des mois complets, avec leur total "
+    "(chiffres et références masqués, pas les noms)"
+)
+
 
 def amount(text: str) -> int | None:
     """What the owner typed, in cents; None when empty. ValueError if not an amount."""
@@ -81,8 +87,7 @@ def _review(months: list[dict], focus: str) -> str:
     return (
         '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Un conseil sans question</h2>'
         f"<p>Le LLM passe en revue votre situation : ce qui mérite attention, et quoi faire. {_period(months)}</p>"
-        f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés les chiffres détaillés ci-dessous '
-        "et votre profil, avec la consigne s’il y en a une.</p>"
+        f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
         '<label>Consigne (facultative) <textarea name="focus" rows="2" '
         f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(focus)}</textarea></label>'
         '<p><button class="primary">Me conseiller</button></p>'
@@ -95,9 +100,7 @@ def _question(price: str, monthly: str, instruction: str) -> str:
     ai = '<p class="muted">Aucune clé LLM configurée : seul le calcul est disponible.</p>'
     if llm.configured():
         ai = (
-            f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : solde, carte à débiter, estimations, '
-            "totaux par mois (nommés) et par catégorie, opérations récurrentes (libellés aux chiffres et références masqués, "
-            "pas les noms), votre profil et la consigne.</p>"
+            f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
             '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
             f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
         )
