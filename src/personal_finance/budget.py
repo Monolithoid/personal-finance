@@ -203,6 +203,60 @@ def projection(conn: sqlite3.Connection, items: list[Recurring] | None = None) -
                       sorted(upcoming, key=lambda u: (u.on, u.item.label)))
 
 
+@dataclass(frozen=True)
+class Charge:
+    category: str | None
+    fixed_cents: int  # per month, from the recurring debits (positive)
+    everyday_cents: int  # the other debits of a usual month (positive)
+
+    @property
+    def total_cents(self) -> int:
+        return self.fixed_cents + self.everyday_cents
+
+
+def usual_charges(
+    conn: sqlite3.Connection, items: list[Recurring] | None = None, count: int = 6
+) -> tuple[list[str], list[Charge]]:
+    """What a usual month costs, per category, biggest first: the monthly share of the
+    recurring debits, plus the median over the latest complete months of everything else.
+    A category bought less than one month in two has no usual everyday amount. Returns the
+    months used (none: nothing to say about everyday spending)."""
+    items = recurring(conn) if items is None else items
+    months = [m["month"] for m in months_overview(conn, count)]
+    regular = {(r.account, alike(r.label, r.amount_cents)[0]) for r in items if r.amount_cents < 0}
+    fixed: dict[str | None, int] = {}
+    for r in items:
+        if r.amount_cents < 0:
+            fixed[r.category] = fixed.get(r.category, 0) - r.monthly_cents
+    spent: dict[str | None, dict[str, int]] = {}
+    rows = conn.execute(
+        """SELECT substr(t.date, 1, 7) AS month, t.label, t.amount_cents, t.category, a.label AS account
+           FROM transactions t JOIN accounts a ON a.id = t.account_id
+           WHERE t.is_internal = 0 AND t.amount_cents < 0"""
+    )
+    for r in rows:
+        if r["month"] in months and (r["account"], alike(r["label"], r["amount_cents"])[0]) not in regular:
+            per_month = spent.setdefault(r["category"], {})
+            per_month[r["month"]] = per_month.get(r["month"], 0) - r["amount_cents"]
+    charges = [
+        Charge(c, fixed.get(c, 0), int(median(spent.get(c, {}).get(m, 0) for m in months)) if months else 0)
+        for c in fixed.keys() | spent.keys()
+    ]
+    return months, sorted((c for c in charges if c.total_cents), key=lambda c: (-c.total_cents, c.category or ""))
+
+
+def balance_path(p: Projection, everyday_cents: int = 0) -> list[int]:
+    """The estimated balance of each day, from the last known one to the horizon: what is
+    owed on the card is taken off at once, recurring operations on their day, and
+    `everyday_cents` (a month of other spending) evenly."""
+    path = []
+    for n in range(HORIZON_DAYS + 1):
+        on = p.as_of + timedelta(days=n)
+        due = sum(u.item.amount_cents for u in p.upcoming if u.on <= on)
+        path.append(p.balance_cents - p.card_cents + due - round(everyday_cents * n / HORIZON_DAYS))
+    return path
+
+
 def months_overview(conn: sqlite3.Connection, count: int = 12) -> list[dict]:
     """The latest complete months, oldest first: money in, money out (positive) and what
     was left. Internal transfers excluded. The latest month imported is never complete,
