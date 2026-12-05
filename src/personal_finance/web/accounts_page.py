@@ -1,0 +1,186 @@
+"""The accounts page: what is owned, one card per account, money in and out over a year,
+the spending of a chosen month, the balances over time, and renaming an account."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from html import escape
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Form
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from .. import budget, checks, service
+from ..store import connect
+from .budget_charts import balance_chart
+from .budget_page import card_note
+from .categories import Palette, category_bars, spending_charts
+from .french import KINDS, day, euros, month
+from .layout import page
+from .pages import reminder
+
+router = APIRouter()
+
+_REFUSALS = {
+    "invalid account name": f"le nom doit faire de 1 à {service.MAX_ACCOUNT_NAME} caractères affichables",
+    "account name already used": "ce nom est déjà pris",
+    "unknown account": "compte inconnu",
+}
+
+
+def _link(label: str) -> str:
+    return escape(f'/transactions?{urlencode({"account": label})}')
+
+
+def _figures(account: dict, balances: dict, totals: dict) -> tuple[str, str]:
+    """The main figure of an account and what it is."""
+    label = account["label"]
+    if label in balances:
+        cents, on = balances[label]
+        figure, note = euros(cents), f"solde exporté au {day(on)}"
+    elif account["kind"] == "card" and label in totals:
+        on, cents = totals[label]
+        figure, note = euros(cents), f"total des opérations, {month(on)}"
+    else:
+        figure, note = "–", "aucun solde dans les exports"
+    count = f'{account["transactions"]} opération{"s" if account["transactions"] > 1 else ""}'
+    if account["last_date"]:
+        count += f', la dernière le {day(account["last_date"])}'
+    return figure, f"{note} · {count}"
+
+
+def _card(account: dict, cards: list[dict], balances: dict, totals: dict) -> str:
+    """An account, with the payment cards debited from it."""
+    label = account["label"]
+    figure, note = _figures(account, balances, totals)
+    kind = KINDS.get(account["kind"], account["kind"])
+    attached = ""
+    for card in cards:
+        amount, about = _figures(card, balances, totals)
+        attached += (
+            f'<li><a href="{_link(card["label"])}"><span>{escape(card["label"])}</span>'
+            f'<span class="amount">{amount}</span><small>{escape(about)}</small></a></li>'
+        )
+    if attached:
+        attached = f'<ul class="subcards">{attached}</ul>'
+    return (
+        f'<div class="panel card"><a class="main" href="{_link(label)}"><span class="head"><strong>{escape(label)}</strong>'
+        f'<span>{escape(kind)}</span></span><span class="figure">{figure}</span>'
+        f"<small>{escape(note)}</small></a>{attached}</div>"
+    )
+
+
+def _figure(title: str, cents: int, note: str) -> str:
+    return (f'<div class="panel card"><strong>{title}</strong><span class="figure">{euros(cents)}</span>'
+            f"<small>{note}</small></div>")
+
+
+def _overview(accounts: list[dict], balances: dict, due: budget.CardDue | None) -> str:
+    """What is owned according to the latest balances, and what the card will take."""
+    held = [a["label"] for a in accounts if a["kind"] != "card"]
+    known = [balances[label] for label in held if label in balances]
+    if not known:
+        return ""
+    total = sum(cents for cents, _ in known)
+    dates = sorted(on for _, on in known)
+    note = f"au {day(dates[0])}" if dates[0] == dates[-1] else f"soldes du {day(dates[0])} au {day(dates[-1])}"
+    missing = len(held) - len(known)
+    if missing:
+        note += f" · {missing} compte{'s' if missing > 1 else ''} sans solde, non compté{'s' if missing > 1 else ''}"
+    figures = _figure("Total des soldes", total, note)
+    if due and due.statement:  # without a known card debit, nothing can be taken off
+        figures += _figure("Carte à débiter", due.cents, card_note(due))
+        figures += _figure("Reste après la carte", total - due.cents, "total des soldes moins la carte à débiter")
+    return f'<div class="cards">{figures}</div>'
+
+
+def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
+    if not accounts:
+        return "<p>Aucun compte pour l’instant.</p>"
+    labels = {a["label"] for a in accounts}
+    top = [a for a in accounts if a["parent"] not in labels]
+    return '<div class="cards">' + "".join(
+        _card(a, [c for c in accounts if c["parent"] == a["label"]], balances, totals) for a in top
+    ) + "</div>"
+
+
+def _month_panel(months: list, income: dict, chosen: str, palette: Palette) -> str:
+    if not months:
+        return ""
+    by_month = dict(months)
+    if chosen not in by_month:
+        chosen = months[-1][0]
+    options = "".join(
+        f'<option value="{key}"{" selected" if key == chosen else ""}>{escape(month(key))}</option>'
+        for key, _ in reversed(months)
+    )
+    spent, got = sum(by_month[chosen].values()), income.get(chosen, 0)
+    partial = " Dernier mois importé, peut-être incomplet." if chosen == months[-1][0] else ""
+    return (
+        '<section class="panel" id="month"><h2>Dépenses par catégorie</h2>'
+        f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
+        "<button>Afficher</button></form>"
+        f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
+        f"{category_bars(by_month[chosen], palette)}</section>"
+    )
+
+
+def _balances(history: dict[str, list[tuple[str, int]]]) -> str:
+    charts = "".join(
+        f'<section class="panel"><h2>Solde en fin de mois : {escape(label)}</h2>'
+        f'{balance_chart([month(key) for key, _ in points], [(escape(label), "c3", [c for _, c in points])])}</section>'
+        for label, points in history.items()
+        if len(points) > 1
+    )
+    return charts
+
+
+def _rename(accounts: list[dict], open_: bool) -> str:
+    if not accounts:
+        return ""
+    options = "".join(f'<option value="{escape(a["label"])}">{escape(a["label"])}</option>' for a in accounts)
+    return (
+        f'<details class="panel"{" open" if open_ else ""}><summary>Renommer un compte</summary>'
+        '<form class="stack" method="post" action="/accounts/rename">'
+        f'<label>Compte <select name="account">{options}</select></label>'
+        f'<label>Nouveau nom (jamais un numéro de compte) <input name="name" maxlength="{service.MAX_ACCOUNT_NAME}" required></label>'
+        '<p class="muted">Aux prochains imports CSV, indiquez le nouveau nom : l’ancien créerait un autre compte.</p>'
+        "<button>Renommer</button></form></details>"
+    )
+
+
+def _page(chosen: str = "", notice: str = "", status: int = 200, renaming: bool = False) -> HTMLResponse:
+    with closing(connect()) as conn:
+        told = reminder(conn)
+        accounts = service.list_accounts(conn)
+        balances = service.account_balances(conn)
+        totals = service.latest_month_totals(conn)
+        due = budget.card_due(conn)
+        palette = Palette(*service.category_ranking(conn))
+        months = service.monthly_spending(conn, None)
+        income = service.monthly_income(conn)
+        history = service.balance_history(conn)
+    body = (
+        notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
+        + spending_charts(months[-12:], income, palette) + _month_panel(months, income, chosen, palette)
+        + _balances(history) + _rename(accounts, renaming)
+        + ('<script src="/static/filters.js" defer></script>' if months else "")
+    )
+    return HTMLResponse(page("Comptes", body, "/"), status_code=status)
+
+
+@router.get("/", response_class=HTMLResponse)
+def show(month: str = "", renamed: str = "") -> HTMLResponse:
+    return _page(month, '<p class="notice" role="status">Compte renommé.</p>' if renamed else "")
+
+
+@router.post("/accounts/rename")
+def rename(account: str = Form(""), name: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        try:
+            checks.rename_account(conn, account, name)
+        except ValueError as error:
+            reason = _REFUSALS.get(str(error), "nom refusé")
+            return _page(notice=f'<p class="alert refused" role="alert">Compte non renommé : {reason}.</p>',
+                         status=400, renaming=True)
+    return RedirectResponse("/?renamed=1", status_code=303)

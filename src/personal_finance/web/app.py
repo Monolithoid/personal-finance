@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from ..store import ENV_DATA_DIR
-from . import advice_page, auth, backup_page, budget_page, checks_page, pages
+from . import accounts_page, advice_page, auth, backup_page, budget_page, checks_page, pages
 from .layout import frame
 
 PUBLIC_PATHS = frozenset(
@@ -43,6 +43,7 @@ SECURITY_HEADERS = {
 
 app = FastAPI(title="personal-finance", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
+app.include_router(accounts_page.router)
 app.include_router(pages.router)
 app.include_router(budget_page.router)
 app.include_router(checks_page.router)

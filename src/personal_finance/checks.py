@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from statistics import median
 
-from . import budget
+from . import budget, service
 from .categorize import mask_profile, scrub
 from .service import get_profile
 
@@ -121,10 +121,25 @@ def _missing(conn: sqlite3.Connection, latest: dict[str, date]) -> list[Finding]
         late = (latest[item.account] - item.next).days
         if item.amount_cents <= 0 or item.on_card or late <= LATE_INCOME_DAYS:
             continue
-        mark = hashlib.sha256(f"{item.account}\0{budget.alike(item.label, item.amount_cents)[0]}".encode())
-        found.append(Finding(f"missing:{mark.hexdigest()[:16]}:{item.next.isoformat()}", "missing", item.next,
+        found.append(Finding(_missing_key(item.account, item), "missing", item.next,
                              item.account, item.label, item.amount_cents, days=late))
     return found
+
+
+def _missing_key(account: str, item: budget.Recurring) -> str:
+    mark = hashlib.sha256(f"{account}\0{budget.alike(item.label, item.amount_cents)[0]}".encode())
+    return f"missing:{mark.hexdigest()[:16]}:{item.next.isoformat()}"
+
+
+def rename_account(conn: sqlite3.Connection, old: str, new: str) -> None:
+    """service.rename_account, keeping what was decided about the incomes of the account
+    (their key holds its name)."""
+    items = [i for i in budget.recurring(conn) if i.account == old]
+    service.rename_account(conn, old, new)
+    with conn:
+        for item in items:
+            conn.execute("UPDATE OR REPLACE checks SET key = ? WHERE key = ?",
+                         (_missing_key(new.strip(), item), _missing_key(old, item)))
 
 
 def detect(conn: sqlite3.Connection) -> list[Finding]:
