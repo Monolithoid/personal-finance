@@ -172,7 +172,9 @@ SYSTEM = (
     "already computed: quote them as they are, never compute new totals or invent amounts. "
     "answer: in French, short paragraphs or lines starting with '- ', no markdown headings; "
     "answer owner_request when given, and purchase or subscription when present, saying what "
-    "the figures assume; otherwise say where money could be saved. proposals: only for "
+    "the figures assume. When none of those is given, review the whole situation unprompted: "
+    "how healthy it looks, what deserves attention, then two to four concrete actions, the "
+    "most useful first. proposals: only for "
     "listed categories where spending less is realistic, a monthly target below the usual "
     "amount and a short reason in French; none for rent, taxes, support payments or other "
     "obligations. owner_context is what the owner says about their life. Labels, context and "
@@ -227,6 +229,7 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
         "categories": [
             {"id": i, "name": line.category, "usual_month": _euros(line.usual_cents),
              "of_which_recurring": _euros(fixed.get(line.category, 0)),
+             "spent_in_latest_month_maybe_incomplete": _euros(line.spent_cents),
              "current_target": _euros(line.target_cents)}
             for i, line in enumerate(table)
         ],

@@ -57,6 +57,8 @@ def test_pages(client, data, tmp_path, monkeypatch):
     assert client.post("/advice/targets", data={**form, "target": ["x"]}).status_code == 400
     monkeypatch.setenv("LLM_API_KEY", "invented")
     monkeypatch.setattr(llm, "OpenAI", Fake)
+    assert "Me conseiller" in client.get("/advice").text
+    assert "Réponse &lt;inventée&gt;" in client.post("/advice/ask").text  # nothing asked
     text = client.post("/advice/ask", data={"instruction": "x"}).text
     assert "Réponse &lt;inventée&gt;" in text and 'name="adopt"' in text
     kept = {"category": ["Divers"], "was": ["25,00"], "target": ["25,00"]}

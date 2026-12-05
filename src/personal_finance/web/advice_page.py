@@ -66,6 +66,21 @@ def _answers(s: advice.Situation, price: int | None, monthly: int | None) -> str
     return "".join(f'<p class="notice" role="status">{line}</p>' for line in said)
 
 
+def _review() -> str:
+    """Advice without any question."""
+    if not llm.configured():
+        return ""
+    return (
+        '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Un conseil sans question</h2>'
+        "<p>Le LLM passe en revue votre situation : ce qui mérite attention, et quoi faire.</p>"
+        f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés les chiffres détaillés ci-dessous '
+        "et votre profil.</p>"
+        '<p><button class="primary">Me conseiller</button></p>'
+        '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
+        "Demande en cours. Gardez cette page ouverte.</p></form>"
+    )
+
+
 def _question(price: str, monthly: str, instruction: str) -> str:
     ai = '<p class="muted">Aucune clé LLM configurée : seul le calcul est disponible.</p>'
     if llm.configured():
@@ -148,7 +163,7 @@ def _page(notice: str = "", status: int = 200, price: str = "", monthly: str = "
     if said:
         text = "<br>".join(escape(said).split("\n"))
         opinion = f'<section class="panel"><h2>Dernier conseil du LLM</h2><p>{text}</p></section>'
-    body = (f"{notice}{cards}{_question(price, monthly, instruction)}{answers}{opinion}{_targets(lines, latest)}"
+    body = (f"{notice}{cards}{_review()}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest)}"
             '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Conseils", body, "/advice"), status_code=status)
 
