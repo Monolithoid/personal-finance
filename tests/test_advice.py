@@ -20,7 +20,12 @@ def test_purchase_and_subscription(conn, tmp_path):
 
 
 class Fake:
+    subjects = []
+
     def ask(self, system, user, name, schema):
+        if name == "advice_subjects":
+            self.choices = json.loads(user)
+            return {"subjects": self.subjects}
         self.sent = json.loads(user)
         shop = next(c for c in self.sent["categories"] if c["usual_month"] > 0)
         return {"answer": "Réponse <inventée>", "proposals": [
@@ -44,6 +49,26 @@ def test_proposals_apply_only_when_adopted(conn, tmp_path):
     assert advice.decide(conn, line.category, 3000, True)
     line = advice.lines(conn, advice.situation(conn))[0]
     assert (line.target_cents, line.proposed_cents) == (3000, None)
+
+
+def test_what_a_request_is_about_is_sent_in_detail(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    fake = Fake()
+    advice.ask(conn, fake, "mes courses au commerce ?")
+    assert "subjects_in_detail" not in fake.sent  # nothing picked
+    shop = next(c["id"] for c in fake.choices["labels"] if c["label"] == "COMMERCE EXEMPLE")
+    fake.subjects = [{"name": "Commerce", "label_ids": [shop, 999], "categories": ["inconnue"]}]
+    advice.ask(conn, fake, "mes courses au commerce ?")
+    found, = fake.sent["subjects_in_detail"]
+    assert [m["spent"] for m in found["months"]] == [32.0, 0.0, 80.0, 3.0]
+    weeks = {w["week"]: w["spent"] for w in found["weeks_by_monday"]}
+    # the ledger starts on a Friday: that week is left out; the latest one stops on a Wednesday
+    assert min(weeks) == "2026-01-05" and weeks["2026-03-16"] == 80.0 and weeks["2026-04-06"] == 3.0
+    assert found["latest_week_is_incomplete"]
+    assert found["average_per_complete_week"] == {
+        "latest_8_weeks": 10.0, "the_8_weeks_before": 5.0,  # only five are left before
+        "all_13_weeks_listed": round(105 / 13, 2)}
+    assert [o["date"] for o in found["latest_operations"]] == ["2026-01-02", "2026-01-12", "2026-03-20", "2026-04-08"]
 
 
 def test_pages(client, data, tmp_path, monkeypatch):
