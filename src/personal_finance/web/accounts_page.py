@@ -3,6 +3,8 @@ the spending of a chosen month, the balances over time, and renaming an account.
 
 from __future__ import annotations
 
+from calendar import monthrange
+from collections.abc import Callable
 from contextlib import closing
 from html import escape
 from urllib.parse import urlencode
@@ -104,6 +106,13 @@ def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     ) + "</div>"
 
 
+def _operations_of(chosen: str) -> Callable[[str | None], str]:
+    """Where the operations of a category during the chosen month are listed."""
+    year, number = int(chosen[:4]), int(chosen[5:7])
+    period = {"since": f"{chosen}-01", "until": f"{chosen}-{monthrange(year, number)[1]:02d}"}
+    return lambda category: f'/transactions?{urlencode({"category": category or service.NO_CATEGORY, **period})}'
+
+
 def _targets_note(totals: dict, targets: dict[str, int]) -> str:
     if not targets:
         return '<p class="muted">Aucun objectif : ils se règlent dans <a href="/advice">Conseils</a>.</p>'
@@ -136,7 +145,8 @@ def _month_panel(months: list, income: dict, chosen: str, palette: Palette, targ
         f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
         "<button>Afficher</button></form>"
         f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
-        f"{category_bars(by_month[chosen], palette, targets)}{_targets_note(by_month[chosen], targets)}</section>"
+        '<p class="muted">Cliquez sur une catégorie pour voir ses opérations du mois.</p>'
+        f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen))}{_targets_note(by_month[chosen], targets)}</section>"
     )
 
 
