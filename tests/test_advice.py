@@ -32,7 +32,8 @@ def test_proposals_apply_only_when_adopted(conn, tmp_path):
     load(conn, tmp_path, HISTORY)
     fake = Fake()
     assert advice.ask(conn, fake, "économiser", price_cents=100) == 1
-    assert fake.sent["purchase"]["affordable_now"] and "2026" not in json.dumps(fake.sent)
+    assert fake.sent["purchase"]["affordable_now"] and "2026-04-" not in json.dumps(fake.sent)  # no operation date
+    assert [m["month"] for m in fake.sent["latest_complete_months_oldest_first"]] == ["2026-01", "2026-02", "2026-03"]
     line = advice.lines(conn, advice.situation(conn))[0]
     assert (line.target_cents, line.proposed_cents, line.saving_cents) == (None, 3000, 1200)
     assert not advice.decide(conn, line.category, 2999, True)
@@ -57,7 +58,8 @@ def test_pages(client, data, tmp_path, monkeypatch):
     assert client.post("/advice/targets", data={**form, "target": ["x"]}).status_code == 400
     monkeypatch.setenv("LLM_API_KEY", "invented")
     monkeypatch.setattr(llm, "OpenAI", Fake)
-    assert "Me conseiller" in client.get("/advice").text
+    page = client.get("/advice").text
+    assert "Me conseiller" in page and "Fondé sur 3 mois complets, de janv. 2026 à mars 2026" in page
     assert "Réponse &lt;inventée&gt;" in client.post("/advice/ask").text  # nothing asked
     text = client.post("/advice/ask", data={"instruction": "x"}).text
     assert "Réponse &lt;inventée&gt;" in text and 'name="adopt"' in text

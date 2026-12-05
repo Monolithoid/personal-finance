@@ -215,7 +215,7 @@ class Charge:
 
 
 def usual_charges(
-    conn: sqlite3.Connection, items: list[Recurring] | None = None, count: int = 6
+    conn: sqlite3.Connection, items: list[Recurring] | None = None, count: int = 12
 ) -> tuple[list[str], list[Charge]]:
     """What a usual month costs, per category, biggest first: the monthly share of the
     recurring debits, plus the median over the latest complete months of everything else.

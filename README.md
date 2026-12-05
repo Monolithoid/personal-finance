@@ -78,13 +78,13 @@ The site is in French (code and documentation stay in English).
   accounts 30 days after their last exported balance, counting only the card and the recurring
   operations, then also the everyday spending, with a chart of both; what a usual month costs per
   category (monthly share of the recurring debits, plus the median month of the rest over the last
-  six complete months); money in, out and left for the last twelve complete months. Computed locally,
+  twelve complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
 - **Conseils** (a general review by the LLM needs no question): what could be spent today (lowest balance expected over 30 days, everyday spending
   included, less a safety margin set in "Mon profil") and what a usual month leaves; whether a
   purchase fits now or in how many months, and whether a subscription fits, computed locally. On
   request, with an optional instruction, the LLM comments and proposes monthly targets for some
-  categories: it receives these figures (balance, card owed, totals per month and category,
+  categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
   recurring operations under scrubbed labels), your profile and the instruction. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
