@@ -2,8 +2,8 @@
 comments on them and proposes a monthly target for some categories. Nothing it proposes
 applies until the owner adopts it.
 
-The LLM receives figures drawn from the ledger (balance, estimates, totals per month and
-per category, recurring operations under scrubbed labels), the profile and the request:
+The LLM receives figures drawn from the ledger (balance, estimates, totals per month (named)
+and per category, recurring operations under scrubbed labels), the profile and the request:
 no operation date, account or bank reference.
 """
 
@@ -17,7 +17,7 @@ from statistics import median
 from . import budget, service
 from .categorize import mask_profile, scrub
 
-MONTHS = 6  # complete months a usual month is judged on
+MONTHS = 12  # complete months a usual month is judged on
 MAX_CENTS = 100_000_000_00
 MAX_RECURRING = 60
 MAX_INSTRUCTION = 500
@@ -173,7 +173,7 @@ SYSTEM = (
     "answer: in French, short paragraphs or lines starting with '- ', no markdown headings; "
     "answer owner_request when given, and purchase or subscription when present, saying what "
     "the figures assume. When none of those is given, review the whole situation unprompted: "
-    "how healthy it looks, what deserves attention, then two to four concrete actions, the "
+    "how healthy it looks, what deserves attention (seasonal months included), then two to four concrete actions, the "
     "most useful first. proposals: only for "
     "listed categories where spending less is realistic, a monthly target below the usual "
     "amount and a short reason in French; none for rent, taxes, support payments or other "
@@ -223,7 +223,7 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
         "balance": _euros(p.balance_cents) if p else None,
         "card_owed": _euros(p.card_cents) if p else None,
         "latest_complete_months_oldest_first": [
-            {"income": _euros(m["income"]), "spending": _euros(m["spending"]), "left": _euros(m["left"])}
+            {"month": m["month"], "income": _euros(m["income"]), "spending": _euros(m["spending"]), "left": _euros(m["left"])}
             for m in s.months
         ],
         "categories": [
