@@ -93,6 +93,7 @@ th, td { text-align: left; padding: .65rem .75rem; border-bottom: 1px solid var(
 thead th { font-size: .8rem; color: var(--muted); border-color: var(--edge); }
 th.amount, .amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.amount { font-weight: 600; }
+tfoot td { font-weight: 700; border-top: 2px solid var(--edge); border-bottom: 0; }
 .pos { color: var(--positive); }
 .internal { color: var(--muted); }
 .nowrap { white-space: nowrap; }

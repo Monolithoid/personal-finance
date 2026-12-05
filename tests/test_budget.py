@@ -93,3 +93,4 @@ def test_page(client, data, tmp_path):
     load(connect(data / "finance.sqlite"), tmp_path, HISTORY)
     text = client.get("/budget").text
     assert "Ce qui revient régulièrement" in text and "PRLV ABONNEMENT EXEMPLE" in text
+    assert "<th>Catégorie</th>" in text and "Divers</span>" in text and text.count("<tfoot><tr><td class=\"\">TOTAL") == 2
