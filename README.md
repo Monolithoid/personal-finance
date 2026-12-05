@@ -85,7 +85,8 @@ The site is in French (code and documentation stay in English).
   purchase fits now or in how many months, and whether a subscription fits, computed locally. On
   request, with an optional instruction, the LLM comments and proposes monthly targets for some
   categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
-  recurring operations under scrubbed labels), your profile and the instruction. Targets are yours
+  recurring operations, and the operations of the complete months added up per label (the 150
+  heaviest; digits and references masked, names are not), your profile and the instruction. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the

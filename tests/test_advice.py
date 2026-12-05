@@ -34,6 +34,10 @@ def test_proposals_apply_only_when_adopted(conn, tmp_path):
     assert advice.ask(conn, fake, "économiser", price_cents=100) == 1
     assert fake.sent["purchase"]["affordable_now"] and "2026-04-" not in json.dumps(fake.sent)  # no operation date
     assert [m["month"] for m in fake.sent["latest_complete_months_oldest_first"]] == ["2026-01", "2026-02", "2026-03"]
+    labels = {g["label"]: g for g in fake.sent["operations_by_label"]}
+    shop = labels["COMMERCE EXEMPLE"]  # January and March; April is not complete
+    assert (shop["operations"], shop["months_present"], shop["total"]) == (3, 2, -112.0)
+    assert len(labels) == 3 and not any(c.isdigit() for label in labels for c in label)
     line = advice.lines(conn, advice.situation(conn))[0]
     assert (line.target_cents, line.proposed_cents, line.saving_cents) == (None, 3000, 1200)
     assert not advice.decide(conn, line.category, 2999, True)
