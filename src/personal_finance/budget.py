@@ -85,7 +85,7 @@ def add_months(day: date, months: int) -> date:
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def _alike(label: str, amount_cents: int) -> tuple[str, bool]:
+def alike(label: str, amount_cents: int) -> tuple[str, bool]:
     words, credit = label_key({"label": label, "amount_cents": amount_cents})
     return " ".join(w for w in words.split() if w not in _MONTH_WORDS), credit
 
@@ -102,7 +102,7 @@ def recurring(conn: sqlite3.Connection) -> list[Recurring]:
     groups: dict[tuple, list[sqlite3.Row]] = {}
     for r in rows:
         latest[r["account_id"]] = date.fromisoformat(r["date"])
-        words, credit = _alike(r["label"], r["amount_cents"])
+        words, credit = alike(r["label"], r["amount_cents"])
         if words:
             groups.setdefault((r["account_id"], words, credit), []).append(r)
     found = []

@@ -12,14 +12,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from ..store import ENV_DATA_DIR
-from . import auth, backup_page, budget_page, pages
+from . import auth, backup_page, budget_page, checks_page, pages
 from .layout import frame
 
 PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
-PAGES = frozenset({"/", "/backup", "/budget", "/transactions", "/proposals", "/import", "/profile"})  # visitors are sent to sign in
+PAGES = frozenset({"/", "/backup", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile"})  # visitors are sent to sign in
 # The file limit plus room for the multipart envelope and the other fields.
 MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 
@@ -45,6 +45,7 @@ app = FastAPI(title="personal-finance", docs_url=None, redoc_url=None, openapi_u
 app.include_router(auth.router)
 app.include_router(pages.router)
 app.include_router(budget_page.router)
+app.include_router(checks_page.router)
 app.include_router(backup_page.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
