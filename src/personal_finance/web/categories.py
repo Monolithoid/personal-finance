@@ -91,8 +91,8 @@ def spending_charts(
 
 
 def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict[str, int]) -> str:
-    """The spending of one month: one bar per category with a target, which shows what is
-    left of it or by how much it is passed, one per other hue, and the rest as "Autres"."""
+    """The spending of one month: one bar per category with a target, green as far as spent
+    within it, then what is left or by how much it is passed, one per other hue, and the rest as "Autres"."""
     shown = {name: palette.css(name) for name in targets}
     shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
     rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
@@ -114,7 +114,7 @@ def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict
     items = ""
     for name, css, spent, target in rows:
         within = spent if target is None else min(spent, target)
-        bar = part(css, 0, within, f"{name} · dépensé : {euros(spent)}")
+        bar = part(css if target is None else "within", 0, within, f"{name} · dépensé : {euros(spent)}")
         note = ""
         if target is not None:
             left = target - spent
@@ -128,6 +128,7 @@ def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict
         )
     keys = ""
     if targets:
-        keys = (f'<p class="legend">{_legend_item("Reste sur l’objectif", "left")}'
+        keys = (f'<p class="legend">{_legend_item("Dépensé sur l’objectif", "within")}'
+                f'{_legend_item("Reste", "left")}'
                 f'{_legend_item("Dépassement", "over")}</p>')
     return f'<ul class="bars">{items}</ul>{keys}'
