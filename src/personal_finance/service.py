@@ -23,6 +23,9 @@ NO_CATEGORY = "(none)"  # stands for "not categorised" in filters and totals
 MAX_PROFILE = 2000
 
 
+MAX_ACCOUNT_NAME = 40
+
+
 def get_profile(conn: sqlite3.Connection) -> str:
     """What the owner says about their life, to help file operations."""
     row = conn.execute("SELECT value FROM settings WHERE name = 'profile'").fetchone()
@@ -84,34 +87,81 @@ def list_accounts(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def account_balances(conn: sqlite3.Connection) -> dict[str, tuple[int, str]]:
-    """Last balance known from an export, per account label: (cents, date).
+def _closing(ops: list[sqlite3.Row]) -> int | None:
+    """Balance at the end of a day. Operations of one day have no reliable order, so it is
+    the balance no other operation of that day starts from; None when that is ambiguous."""
+    starts = [op["balance_cents"] - op["amount_cents"] for op in ops]
+    closing = []
+    for op in ops:
+        if op["balance_cents"] in starts:
+            starts.remove(op["balance_cents"])
+        else:
+            closing.append(op["balance_cents"])
+    return closing[0] if len(closing) == 1 else None
 
-    Operations of one day have no reliable order, so the closing balance is the one no
-    other operation of that day starts from. Accounts where that is ambiguous are left out.
-    """
+
+def _balance_days(conn: sqlite3.Connection) -> dict[str, dict[str, list[sqlite3.Row]]]:
+    """Operations carrying an exported balance, per account label then day, oldest first."""
     rows = conn.execute(
         """SELECT a.label, t.date, t.amount_cents, t.balance_cents
            FROM transactions t JOIN accounts a ON a.id = t.account_id
-           WHERE t.balance_cents IS NOT NULL
-             AND t.date = (SELECT MAX(date) FROM transactions
-                           WHERE account_id = t.account_id AND balance_cents IS NOT NULL)"""
+           WHERE t.balance_cents IS NOT NULL ORDER BY a.id, t.date, t.id"""
     )
-    days: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    result: dict[str, dict[str, list[sqlite3.Row]]] = {}
     for row in rows:
-        days.setdefault((row["label"], row["date"]), []).append(row)
-    result = {}
-    for (label, day), ops in days.items():
-        starts = [op["balance_cents"] - op["amount_cents"] for op in ops]
-        closing = []
-        for op in ops:
-            if op["balance_cents"] in starts:
-                starts.remove(op["balance_cents"])
-            else:
-                closing.append(op["balance_cents"])
-        if len(closing) == 1:
-            result[label] = (closing[0], day)
+        result.setdefault(row["label"], {}).setdefault(row["date"], []).append(row)
     return result
+
+
+def account_balances(conn: sqlite3.Connection) -> dict[str, tuple[int, str]]:
+    """Last balance known from an export, per account label: (cents, date). Accounts whose
+    last day is ambiguous are left out."""
+    result = {}
+    for label, days in _balance_days(conn).items():
+        day = max(days)
+        cents = _closing(days[day])
+        if cents is not None:
+            result[label] = (cents, day)
+    return result
+
+
+def balance_history(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
+    """Balance at the end of each month, per account label: (month, cents), oldest first,
+    from exported balances only. A month without any keeps the previous figure."""
+    result = {}
+    for label, days in _balance_days(conn).items():
+        known = {}
+        for day, ops in days.items():
+            cents = _closing(ops)
+            if cents is not None:
+                known[day[:7]] = cents
+        if not known:
+            continue
+        points, cents = [], 0
+        for key in _month_range(min(known), max(known)):
+            cents = known.get(key, cents)
+            points.append((key, cents))
+        result[label] = points
+    return result
+
+
+def _month_range(first: str, last: str) -> list[str]:
+    """Every 'yyyy-mm' from `first` to `last`, both included."""
+    start, end = (int(m[:4]) * 12 + int(m[5:7]) - 1 for m in (first, last))
+    return [f"{n // 12:04d}-{n % 12 + 1:02d}" for n in range(start, end + 1)]
+
+
+def rename_account(conn: sqlite3.Connection, old: str, new: str) -> None:
+    """Give an account another name. ValueError if unknown, or the name unusable or taken."""
+    new = new.strip()
+    if not new or len(new) > MAX_ACCOUNT_NAME or not new.isprintable():
+        raise ValueError("invalid account name")
+    if not conn.execute("SELECT 1 FROM accounts WHERE label = ?", (old,)).fetchone():
+        raise ValueError("unknown account")
+    if new != old and conn.execute("SELECT 1 FROM accounts WHERE label = ?", (new,)).fetchone():
+        raise ValueError("account name already used")
+    conn.execute("UPDATE accounts SET label = ? WHERE label = ?", (new, old))
+    conn.commit()
 
 
 def _filters(
@@ -237,29 +287,42 @@ def category_ranking(conn: sqlite3.Connection) -> tuple[list[str], set[str]]:
     return [r["key"] for r in rows if r["total_cents"] < 0], {r["key"] for r in rows if r["total_cents"] > 0}
 
 
-def monthly_spending(conn: sqlite3.Connection, months: int = 6) -> list[tuple[str, dict[str | None, int]]]:
+def monthly_spending(conn: sqlite3.Connection, months: int | None = 12) -> list[tuple[str, dict[str | None, int]]]:
     """Debits per calendar month and category, as positive cents, internal transfers
-    excluded. The `months` months ending with the latest one that has a debit, oldest
-    first, empty months included; nothing when there is no debit."""
-    last = conn.execute(
-        "SELECT MAX(substr(date, 1, 7)) FROM transactions WHERE amount_cents < 0 AND is_internal = 0"
-    ).fetchone()[0]
+    excluded. The `months` months (None: all) ending with the latest one that has a debit,
+    oldest first, empty months included; nothing when there is no debit."""
+    first, last = conn.execute(
+        """SELECT MIN(substr(date, 1, 7)), MAX(substr(date, 1, 7))
+           FROM transactions WHERE amount_cents < 0 AND is_internal = 0"""
+    ).fetchone()
     if last is None:
         return []
-    end = int(last[:4]) * 12 + int(last[5:]) - 1
-    result: dict[str, dict[str | None, int]] = {
-        f"{n // 12:04d}-{n % 12 + 1:02d}": {} for n in range(end - months + 1, end + 1)
-    }
+    keys = _month_range(first, last) if months is None else _month_range(_months_before(last, months - 1), last)
+    result: dict[str, dict[str | None, int]] = {key: {} for key in keys}
     rows = conn.execute(
         """SELECT substr(date, 1, 7) AS month, category, -SUM(amount_cents) AS cents
            FROM transactions WHERE amount_cents < 0 AND is_internal = 0 AND substr(date, 1, 7) >= ?
            GROUP BY month, category""",
-        (min(result),),
+        (keys[0],),
     )
     for r in rows:
         if r["month"] in result:
             result[r["month"]][r["category"]] = r["cents"]
     return list(result.items())
+
+
+def _months_before(month: str, count: int) -> str:
+    n = int(month[:4]) * 12 + int(month[5:7]) - 1 - count
+    return f"{n // 12:04d}-{n % 12 + 1:02d}"
+
+
+def monthly_income(conn: sqlite3.Connection) -> dict[str, int]:
+    """Money coming in per calendar month, internal transfers excluded."""
+    rows = conn.execute(
+        """SELECT substr(date, 1, 7) AS month, SUM(amount_cents) AS cents
+           FROM transactions WHERE amount_cents > 0 AND is_internal = 0 GROUP BY month"""
+    )
+    return {r["month"]: r["cents"] for r in rows}
 
 
 def latest_month_totals(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:

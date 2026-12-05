@@ -186,7 +186,7 @@ def test_closing_balance_ignores_row_order(conn):
 def test_monthly_spending_skips_internal_and_income(client, data):
     send(client, "x.csv", csv_bytes(), profile="credit-mutuel-account", account="main")
     conn = connect(data / "finance.sqlite")
-    months = service.monthly_spending(conn)
+    months = service.monthly_spending(conn, 6)
     assert [m for m, _ in months] == ["2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01"]
     assert months[-1][1] == {"Loisirs": 999, "Logement": 4530}
     assert service.category_ranking(conn) == (["Logement", "Loisirs"], {"Revenus"})
@@ -197,11 +197,11 @@ def test_empty_ledger_has_no_chart(client, data):
 
 
 def test_categories_beyond_the_hues_are_grouped(client, data):
-    rows = [("05/01/2026", f"ACHAT {i}", f"-{10 - i},00", f"Cat{i}", "", "") for i in range(8)]
+    rows = [("05/01/2026", f"ACHAT {i}", f"-{20 - i},00", f"Cat{i}", "", "") for i in range(10)]
     send(client, "x.csv", synth.account_csv(rows).encode("latin-1"), profile="credit-mutuel-account", account="main")
     home = client.get("/").text
-    assert "Cat0" in home and "Cat7" not in home and "Autres" in home
-    assert 'class="dot c0"' in client.get("/transactions", params={"category": "Cat7"}).text
+    assert "Cat0" in home and "Cat9" not in home and "dot c8" in home and "Autres" in home
+    assert 'class="dot c0"' in client.get("/transactions", params={"category": "Cat9"}).text
     # a filter does not repaint a category
     assert 'class="dot c2"' in client.get("/transactions", params={"category": "Cat1"}).text
 

@@ -25,8 +25,8 @@ from .. import advice, categorize, llm, service
 from ..readers.csv_profile import list_profiles, profile_titles
 from ..store import connect
 from .advice_page import amount, typed
-from .categories import Palette, spending_charts
-from .french import KINDS, day, euros, message, month
+from .categories import Palette
+from .french import day, euros, message, month
 from .layout import page
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
@@ -51,7 +51,7 @@ def reminder_days() -> int:
     return days if days > 0 else DEFAULT_REMINDER_DAYS
 
 
-def _reminder(conn: sqlite3.Connection) -> str:
+def reminder(conn: sqlite3.Connection) -> str:
     age = service.days_since_import(conn)
     if age is None:
         return '<p class="alert">Rien n’a encore été importé. <a href="/import">Importer un export</a>.</p>'
@@ -63,47 +63,6 @@ def _reminder(conn: sqlite3.Connection) -> str:
         'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/import">importez-les</a>. '
         '<a href="/export-reminder.ics">Ajouter un rappel mensuel à l’agenda</a>.</p>'
     )
-
-
-def _card(account: dict, balances: dict, totals: dict) -> str:
-    label = account["label"]
-    kind = KINDS.get(account["kind"], account["kind"])
-    if account["parent"]:
-        kind = f'{kind} de {account["parent"]}'
-    count = f'{account["transactions"]} opérations'
-    if account["last_date"]:
-        count += f', la dernière le {day(account["last_date"])}'
-    if label in balances:
-        cents, on = balances[label]
-        figure, note = euros(cents), f"solde exporté au {day(on)}"
-    elif account["kind"] == "card" and label in totals:
-        on, cents = totals[label]
-        figure, note = euros(cents), f"total des opérations, {month(on)}"
-    else:
-        figure, note = "–", "aucun solde dans les exports"
-    link = f'/transactions?{urlencode({"account": label})}'
-    return (
-        f'<a class="panel card" href="{escape(link)}"><span class="head"><strong>{escape(label)}</strong>'
-        f'<span>{escape(kind)}</span></span><span class="figure">{figure}</span>'
-        f"<small>{escape(note)} · {escape(count)}</small></a>"
-    )
-
-
-@router.get("/", response_class=HTMLResponse)
-def accounts() -> str:
-    with closing(connect()) as conn:
-        reminder = _reminder(conn)
-        rows = service.list_accounts(conn)
-        balances = service.account_balances(conn)
-        totals = service.latest_month_totals(conn)
-        palette = Palette(*service.category_ranking(conn))
-        months = service.monthly_spending(conn)
-    cards = (
-        f'<div class="cards">{"".join(_card(a, balances, totals) for a in rows)}</div>'
-        if rows
-        else "<p>Aucun compte pour l’instant.</p>"
-    )
-    return page("Comptes", reminder + cards + spending_charts(months, palette), "/")
 
 
 def _day(value: str) -> str | None:

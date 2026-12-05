@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import timedelta
 from html import escape
 from statistics import median
 
@@ -49,7 +50,7 @@ def _figure(title: str, cents: int, note: str) -> str:
             f"<small>{note}</small></div>")
 
 
-def _card_note(due: budget.CardDue) -> str:
+def card_note(due: budget.CardDue) -> str:
     if not due.statement:
         return "aucun prélèvement de relevé de carte repéré : rien n’est retiré"
     if due.since is None:
@@ -58,13 +59,17 @@ def _card_note(due: budget.CardDue) -> str:
     return f"achats du {day(due.since.isoformat())} au {day(due.until.isoformat())}, {how}"
 
 
+def _horizon(p: budget.Projection) -> list[str]:
+    return [day((p.as_of + timedelta(days=n)).isoformat()) for n in range(budget.HORIZON_DAYS + 1)]
+
+
 def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None) -> str:
     if p is None:
         return ('<p class="alert">Aucun solde connu pour un compte courant : importez un export CSV du compte '
                 "pour obtenir la projection.</p>")
     cards = (
         _figure("Solde des comptes courants", p.balance_cents, f"au {day(p.as_of.isoformat())}")
-        + _figure("Carte à débiter", p.card_cents, _card_note(due) if due else "aucune carte importée")
+        + _figure("Carte à débiter", p.card_cents, card_note(due) if due else "aucune carte importée")
         + _figure(f"Estimation à {budget.HORIZON_DAYS} jours", p.result_cents,
                   f"après {euros(p.income_cents)} d’entrées et {euros(p.debit_cents)} de sorties récurrentes")
     )
@@ -85,7 +90,7 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
         f'<div class="cards">{cards}</div>'
         '<p class="muted">La première estimation ne compte que la carte en attente et ce qui revient régulièrement. '
         "Les dépenses courantes sont réparties également sur les jours, comme si elles étaient débitées aussitôt.</p>"
-        f'<section class="panel"><h2>Solde estimé sur {budget.HORIZON_DAYS} jours</h2>{balance_chart(p.as_of, series)}</section>'
+        f'<section class="panel"><h2>Solde estimé sur {budget.HORIZON_DAYS} jours</h2>{balance_chart(_horizon(p), series)}</section>'
         f'<section class="panel"><h2>Prochaines opérations attendues</h2>{listing}</section>'
     )
 

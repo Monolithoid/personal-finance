@@ -69,9 +69,12 @@ data folder (`session.key`). Signing out forgets the cookie in that browser; del
 
 The site is in French (code and documentation stay in English).
 
-- **Comptes**: one card per account (last balance found in an export; for a card, the total
-  of its latest month), spending of the last six months and of the latest one by category.
-  Spending means every debit except internal transfers; moves to savings count if present.
+- **Comptes**: the total of the latest balances, what the deferred-debit card still owes and what
+  remains after it; one panel per account with its cards (last balance found in an export; for a card,
+  the total of its latest month); money in and spending by category over twelve months; the spending of
+  a chosen month by category; the balance of each account at the end of each month (exported balances
+  only); renaming an account (use the new name at the next CSV import). Spending means every debit
+  except internal transfers; moves to savings count if present.
 - **Budget**: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
   (found from the last card statement line, otherwise said to be a guess); the current
@@ -105,7 +108,7 @@ The site is in French (code and documentation stay in English).
   most). A refused file changes nothing; the file and its name are not kept.
 - When the last import is too old, the accounts page says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
-- Colours: the five categories that cost the most over the whole ledger get one each, the
+- Colours: the eight categories that cost the most over the whole ledger get one each, the
   others share "Autres"; the name is always written next to the colour.
 
 ## Categorisation

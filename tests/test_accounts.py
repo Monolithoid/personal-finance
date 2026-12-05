@@ -1,0 +1,38 @@
+from personal_finance import checks, service
+from personal_finance.store import connect
+
+from test_budget import HISTORY, load, row
+from test_pages import client, data  # noqa: F401 - fixtures
+
+CARDS = [("04/04/2026", "ACHAT EXEMPLE", "-12,00", "XXXXXXXXXXXX0001", "Divers", "Divers")]
+
+
+def test_balance_history_fills_quiet_months(conn, tmp_path):
+    load(conn, tmp_path, [row("05/04/2026", "B EXEMPLE", "-5,00", "95,00"),
+                          row("10/01/2026", "A EXEMPLE", "-10,00", "100,00")])
+    assert service.balance_history(conn) == {
+        "main": [("2026-01", 10000), ("2026-02", 10000), ("2026-03", 10000), ("2026-04", 9500)]}
+
+
+def test_rename_keeps_decisions(conn, tmp_path):
+    later = [row("18/05/2026", "AUTRE EXEMPLE", "-1,00")] + HISTORY
+    load(conn, tmp_path, later)
+    late = next(f for f in checks.findings(conn) if f.kind == "missing")
+    assert checks.mark(conn, late.key, "normal")
+    checks.rename_account(conn, "main", " courant ")
+    renamed = next(f for f in checks.findings(conn) if f.kind == "missing")
+    assert renamed.account == "courant" and renamed.verdict == "normal"
+
+
+def test_accounts_page(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, HISTORY, CARDS)
+    home = client.get("/").text
+    assert "Total des soldes" in home and "Reste après" not in home and 'class="subcards"' in home and "sur 4 mois" in home
+    assert "Solde en fin de mois : main" in home and 'value="2026-04" selected' in home
+    assert 'value="2026-01" selected' in client.get("/", params={"month": "2026-01"}).text
+    assert 'value="2026-04" selected' in client.get("/", params={"month": "<x>"}).text
+    form = {"account": "main", "name": "<courant>"}
+    assert client.post("/accounts/rename", data=form, follow_redirects=False).status_code == 303
+    assert "&lt;courant&gt;" in client.get("/").text and "<courant>" not in client.get("/").text
+    assert "inconnu" in client.post("/accounts/rename", data=form).text
+    assert client.post("/accounts/rename", data={"account": "<courant>", "name": " "}).status_code == 400

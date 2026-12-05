@@ -36,9 +36,6 @@ a.card:hover { border-color: var(--edge); }
 .card .figure { font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .muted, small, .value, .card .head span { color: var(--muted); }
 small, .value { font-size: .8rem; }
-.charts { display: flex; flex-wrap: wrap; gap: 1rem; }
-.charts > section { flex: 1 1 min(26rem, 100%); }
-.columns { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); justify-items: center; }
 .column { display: flex; flex-direction: column; align-items: center; gap: .35rem; }
 .column .value { white-space: nowrap; }
 .column svg { border-bottom: 1px solid var(--edge); }
@@ -47,6 +44,18 @@ small, .value { font-size: .8rem; }
 .dot { flex: none; display: inline-block; width: .65rem; height: .65rem; border-radius: 3px; }
 .bars { list-style: none; margin: 0; padding: 0; }
 .bars li { display: grid; grid-template-columns: minmax(0, 9rem) minmax(2rem, 1fr) auto; align-items: center; gap: .75rem; min-height: 2rem; }
+/* accounts */
+.cards { align-items: start; }
+.card a.main { display: flex; flex-direction: column; gap: .5rem; text-decoration: none; }
+.card:has(a:hover) { border-color: var(--edge); }
+.subcards { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.subcards a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .75rem; padding-top: .6rem; text-decoration: none; }
+.subcards small { grid-column: 1 / -1; }
+.panel > h2 + .filters { margin-bottom: 1rem; }
+.filters + .muted { margin-bottom: .75rem; }
+/* a year of months: where it does not fit, it opens on the latest ones */
+.recent { direction: rtl; }
+.recent > .timeline { direction: ltr; width: max-content; min-width: 100%; }
 /* budget charts */
 .panel > .muted + .bars, .panel > .muted + .scroll { margin-top: 1rem; }
 .timeline { display: flex; justify-content: space-around; gap: .75rem; }
@@ -65,6 +74,9 @@ small, .value { font-size: .8rem; }
 .c3 { background: #3987e5; fill: #3987e5; }
 .c4 { background: #b89a1f; fill: #b89a1f; }
 .c5 { background: #d9506a; fill: #d9506a; }
+.c6 { background: #1fa3b8; fill: #1fa3b8; }
+.c7 { background: #7a9c2a; fill: #7a9c2a; }
+.c8 { background: #c95fb5; fill: #c95fb5; }
 .cin { background: var(--green); fill: var(--green); }
 .pill { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--edge); border-radius: 999px; padding: .15rem .65rem; font-size: .8rem; }
 a.pill { text-decoration: none; min-height: 32px; }
