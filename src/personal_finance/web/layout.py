@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from html import escape
+from pathlib import Path
+
+# Changes with any static file: a browser must not dress a new page in an old stylesheet.
+VERSION = hashlib.sha256(
+    b"".join(p.read_bytes() for p in sorted((Path(__file__).parent / "static").iterdir()))
+).hexdigest()[:12]
+_STATIC = re.compile(r'(href|src)="(/static/[\w.-]+)"')  # escaped text of the ledger cannot match
+
+
+def _versioned(markup: str) -> str:
+    return _STATIC.sub(rf'\1="\2?v={VERSION}"', markup)
+
 
 LINKS = (("/", "Comptes"), ("/transactions", "Opérations"), ("/budget", "Budget"), ("/advice", "Conseils"), ("/checks", "Vérifications"), ("/import", "Import"), ("/backup", "Sauvegarde"), ("/profile", "Mon profil"))
 STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</div>"
@@ -21,7 +35,7 @@ def _nav(current: str) -> str:
 
 
 def frame(content: str, title: str = "personal-finance") -> str:
-    return (
+    return _versioned(
         '<!doctype html><html lang="fr"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title>"

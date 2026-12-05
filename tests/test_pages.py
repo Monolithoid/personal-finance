@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from personal_finance import service
 from personal_finance.store import connect
-from personal_finance.web import auth, french, pages
+from personal_finance.web import auth, french, layout, pages
 from personal_finance.web.app import app
 
 import synth
@@ -216,7 +216,7 @@ def test_pages_obey_the_content_security_policy(client, data):
 
 def test_favicon_is_public_and_linked(data):
     anonymous = TestClient(app, base_url="https://testserver")
-    assert 'href="/static/favicon.svg"' in anonymous.get("/signin").text
+    assert 'href="/static/favicon.svg?v=' in anonymous.get("/signin").text
     r = anonymous.get("/static/favicon.svg")
     assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
 
@@ -290,12 +290,13 @@ def test_category_pages_are_closed_and_escaped(client, data):
 
 def test_header_shows_the_icon_instead_of_the_name(client, data):
     header = client.get("/").text.split("<header>")[1].split("</header>")[0]
-    assert 'src="/static/favicon.svg" alt="personal-finance"' in header and "<strong>" not in header
+    assert 'src="/static/favicon.svg?v=' in header and 'alt="personal-finance"' in header and "<strong>" not in header
 
 
 def test_filters_apply_on_choice_with_a_button_as_fallback(client, data):
     text = client.get("/transactions").text
-    assert '<script src="/static/filters.js" defer></script>' in text and ">Filtrer</button>" in text
+    assert f'<script src="/static/filters.js?v={layout.VERSION}" defer></script>' in text and ">Filtrer</button>" in text
+    assert f'href="/static/site.css?v={layout.VERSION}"' in text
     assert client.get("/static/filters.js").status_code == 200
 
 
