@@ -90,7 +90,8 @@ nav.pager { align-items: center; }
 .pager .numbers a { color: var(--text); border-color: var(--edge); }
 .pager .numbers [aria-current] { background: var(--text); border-color: var(--text); color: #15171c; font-weight: 600; }
 textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--edge); border-radius: 8px; padding: .6rem .8rem; resize: vertical; }
-.run label:has(textarea) { display: grid; gap: .35rem; }
+.run label:has(textarea), .run label:has(input[inputmode]) { display: grid; gap: .35rem; }
+.run input[inputmode] { max-width: 15rem; }
 .wait { display: flex; align-items: center; gap: .75rem; }
 .wait[hidden] { display: none; }
 .spinner { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 3px solid var(--edge); border-top-color: var(--ochre); animation: spin .8s linear infinite; }
