@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS checks (         -- movements flagged by checks.py
     advice  TEXT CHECK (advice IN ('normal', 'verify')),     -- the opinion of the LLM
     note    TEXT
 );
+CREATE TABLE IF NOT EXISTS targets (        -- monthly spending targets per category
+    category       TEXT PRIMARY KEY,
+    target_cents   INTEGER,           -- the owner's
+    proposed_cents INTEGER,           -- proposed by the LLM, waiting
+    reason         TEXT
+);
 CREATE TABLE IF NOT EXISTS proposals (      -- categories waiting for the owner's decision
     transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
     category       TEXT NOT NULL,

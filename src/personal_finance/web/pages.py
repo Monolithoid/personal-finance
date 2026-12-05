@@ -21,9 +21,10 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import categorize, llm, service
+from .. import advice, categorize, llm, service
 from ..readers.csv_profile import list_profiles, profile_titles
 from ..store import connect
+from .advice_page import amount, typed
 from .categories import Palette, spending_charts
 from .french import KINDS, day, euros, message, month
 from .layout import page
@@ -446,8 +447,9 @@ def decide(
 
 
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
-    if text is None:
-        with closing(connect()) as conn:
+    with closing(connect()) as conn:
+        margin = typed(advice.get_margin(conn))
+        if text is None:
             text = service.get_profile(conn)
     body = (
         f"{notice}"
@@ -460,6 +462,10 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         '<p class="muted">Il est conservé dans votre base privée et joint à chaque demande d’avis.</p>'
         f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
         '<p><button class="primary">Enregistrer</button></p></form>'
+        '<form class="panel stack" method="post" action="/profile/margin">'
+        "<p>La marge de sécurité est la somme que les conseils laissent toujours de côté sur vos comptes courants.</p>"
+        f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
+        '<button class="primary">Enregistrer la marge</button></form>'
     )
     return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
 
@@ -479,6 +485,17 @@ def save_profile(profile: str = Form("")) -> Response:
                 f'<p class="alert refused" role="alert">Profil non enregistré : {service.MAX_PROFILE} '
                 "caractères affichables au maximum.</p>", 400, profile
             )
+    return RedirectResponse("/profile?saved=1", status_code=303)
+
+
+@router.post("/profile/margin")
+def save_margin(margin: str = Form("")) -> Response:
+    try:
+        cents = amount(margin[:30]) or 0
+    except ValueError:
+        return _profile_page('<p class="alert refused" role="alert">Marge non enregistrée : montant illisible.</p>', 400)
+    with closing(connect()) as conn:
+        advice.set_margin(conn, cents)
     return RedirectResponse("/profile?saved=1", status_code=303)
 
 

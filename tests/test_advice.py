@@ -1,0 +1,65 @@
+import json
+
+from personal_finance import advice, llm
+from personal_finance.store import connect
+
+from test_budget import HISTORY, load
+from test_pages import client, data  # noqa: F401 - fixtures
+
+
+def test_purchase_and_subscription(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    advice.set_margin(conn, 50000)
+    s = advice.situation(conn)
+    # lowest expected balance, the day before the salary: 2 000 € less 10 € and 26 days of a 32 € month
+    assert s.spare_cents == 200000 - 1000 - 2773 - 50000
+    assert s.left_cents == 145800  # the median of 1 458, 1 490 and 1 410 €
+    assert advice.purchase(s, 100000).now
+    assert advice.purchase(s, 300000).months == 2
+    assert advice.subscription(s, 150000) == -4200
+
+
+class Fake:
+    def ask(self, system, user, name, schema):
+        self.sent = json.loads(user)
+        shop = next(c for c in self.sent["categories"] if c["usual_month"] > 0)
+        return {"answer": "Réponse <inventée>", "proposals": [
+            {"id": shop["id"], "monthly_target": 30, "reason": "raison"},
+            {"id": 99, "monthly_target": 1, "reason": "x"}, {"id": -1, "monthly_target": 1, "reason": "x"}]}
+
+
+def test_proposals_apply_only_when_adopted(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    fake = Fake()
+    assert advice.ask(conn, fake, "économiser", price_cents=100) == 1
+    assert fake.sent["purchase"]["affordable_now"] and "2026" not in json.dumps(fake.sent)
+    line = advice.lines(conn, advice.situation(conn))[0]
+    assert (line.target_cents, line.proposed_cents, line.saving_cents) == (None, 3000, 1200)
+    assert not advice.decide(conn, line.category, 2999, True)
+    assert advice.decide(conn, line.category, 3000, True)
+    line = advice.lines(conn, advice.situation(conn))[0]
+    assert (line.target_cents, line.proposed_cents) == (3000, None)
+
+
+def test_pages(client, data, tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    assert "inconnu" in client.get("/advice").text
+    conn = connect(data / "finance.sqlite")
+    load(conn, tmp_path, HISTORY)
+    assert client.post("/profile/margin", data={"margin": "500,50"}, follow_redirects=False).status_code == 303
+    assert advice.get_margin(conn) == 50050 and 'value="500,50"' in client.get("/profile").text
+    assert client.post("/profile/margin", data={"margin": "beaucoup"}).status_code == 400
+    assert "possible maintenant" in client.post("/advice", data={"price": "10"}).text
+    assert client.post("/advice", data={"price": "-1"}).status_code == 400
+    form = {"category": ["Divers"], "was": [""], "target": ["25"], "save": "1"}
+    assert client.post("/advice/targets", data=form, follow_redirects=False).status_code == 303
+    assert 'value="25,00"' in client.get("/advice").text
+    assert client.post("/advice/targets", data={**form, "target": ["x"]}).status_code == 400
+    monkeypatch.setenv("LLM_API_KEY", "invented")
+    monkeypatch.setattr(llm, "OpenAI", Fake)
+    text = client.post("/advice/ask", data={"instruction": "x"}).text
+    assert "Réponse &lt;inventée&gt;" in text and 'name="adopt"' in text
+    kept = {"category": ["Divers"], "was": ["25,00"], "target": ["25,00"]}
+    adopt = json.dumps(["Divers", 3000])
+    assert client.post("/advice/targets", data={**kept, "adopt": adopt}, follow_redirects=False).status_code == 303
+    assert 'value="30,00"' in client.get("/advice").text

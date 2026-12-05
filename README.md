@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request). Planned: advice, child support recap for the tax return.
+file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request), money questions and monthly targets. Planned: child support recap for the tax return.
 
 ## Quick start
 
@@ -80,6 +80,13 @@ The site is in French (code and documentation stay in English).
   category (monthly share of the recurring debits, plus the median month of the rest over the last
   six complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
+- **Conseils**: what could be spent today (lowest balance expected over 30 days, everyday spending
+  included, less a safety margin set in "Mon profil") and what a usual month leaves; whether a
+  purchase fits now or in how many months, and whether a subscription fits, computed locally. On
+  request, with an optional instruction, the LLM comments and proposes monthly targets for some
+  categories: it receives these figures (balance, card owed, totals per month and category,
+  recurring operations under scrubbed labels), your profile and the instruction. Targets are yours
+  to type, adopt or dismiss, and are compared with the latest month imported.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
   usual one for that payee, a new payee (on a card, only for a large amount), a regular income more
