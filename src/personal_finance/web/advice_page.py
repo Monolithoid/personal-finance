@@ -11,9 +11,10 @@ from html import escape
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import advice, llm
+from .. import advice, llm, service
 from ..money import parse_amount_auto
 from ..store import connect
+from .categories import Palette
 from .french import euros, month
 from .layout import page
 
@@ -116,7 +117,7 @@ def _question(price: str, monthly: str, instruction: str) -> str:
     )
 
 
-def _targets(lines: list[advice.Line], latest: str | None) -> str:
+def _targets(lines: list[advice.Line], latest: str | None, palette: Palette) -> str:
     if not lines:
         return '<p class="panel">Les objectifs demandent au moins un mois complet de dépenses classées.</p>'
     rows = ""
@@ -132,7 +133,8 @@ def _targets(lines: list[advice.Line], latest: str | None) -> str:
             )
         state = "<br><small>objectif dépassé</small>" if over else ""
         rows += (
-            f'<tr{" class=differs" if over else ""}><td>{escape(line.category)}</td>'
+            f'<tr{" class=differs" if over else ""}><td><span class="pill">{palette.dot(line.category)}'
+            f'{escape(line.category)}</span></td>'
             f'<td class="amount">{euros(line.usual_cents)}</td><td class="amount">{euros(line.spent_cents)}{state}</td>'
             f'<td><input type="hidden" name="category" value="{escape(line.category)}">'
             f'<input type="hidden" name="was" value="{typed(line.target_cents)}">'
@@ -162,6 +164,7 @@ def _page(
         lines = advice.lines(conn, s)
         latest = advice.latest_month(conn)
         said = advice.last_answer(conn)
+        palette = Palette(*service.category_ranking(conn))
     try:
         answers = _answers(s, amount(price), amount(monthly))
     except ValueError:
@@ -178,7 +181,7 @@ def _page(
     if said:
         text = "<br>".join(escape(said).split("\n"))
         opinion = f'<section class="panel"><h2>Dernier conseil du LLM</h2><p>{text}</p></section>'
-    body = (f"{notice}{cards}{_review(s.months, focus)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest)}"
+    body = (f"{notice}{cards}{_review(s.months, focus)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest, palette)}"
             '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Conseils", body, "/advice"), status_code=status)
 
