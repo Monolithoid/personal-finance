@@ -47,7 +47,7 @@ def test_targets_beside_the_spending(client, data, tmp_path):
     advice.set_target(conn, "Divers", 5000)
     advice.set_target(conn, "Vacances", 2000)  # nothing spent: still shown
     april = client.get("/").text
-    assert "reste 47,00\xa0€" in april and 'class="within"' in april and 'class="left"' in april and 'class="over"' not in april
+    assert "reste 47,00\xa0€" in april and 'class="left"' in april and 'class="over"' not in april
     assert "Vacances" in april and "reste 20,00\xa0€" in april
     march = client.get("/", params={"month": "2026-03"}).text
     assert "dépassement de 40,00\xa0€" in march and 'class="over"' in march and "1 dépassée." in march

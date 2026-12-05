@@ -62,7 +62,6 @@ a.column[aria-current] { border-color: var(--text); background: #ffffff0d; }
 a.column[aria-current] .value { color: var(--text); font-weight: 600; }
 .bars .goal { grid-column: 2 / -1; margin-top: -.6rem; padding-bottom: .35rem; }
 .goal strong { color: var(--text); }
-.within { background: var(--green); fill: var(--green); }
 .left { background: #414959; fill: #414959; }
 .over { background: var(--red); fill: var(--red); }
 /* budget charts */
