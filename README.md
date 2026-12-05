@@ -72,7 +72,7 @@ The site is in French (code and documentation stay in English).
 - **Comptes**: one card per account (last balance found in an export; for a card, the total
   of its latest month), spending of the last six months and of the latest one by category.
   Spending means every debit except internal transfers; moves to savings count if present.
-- **Budget**: operations that come back every month, quarter or year (at least three
+- **Budget**: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
   (found from the last card statement line, otherwise said to be a guess); the current
   accounts 30 days after their last exported balance, counting only the card and the recurring
