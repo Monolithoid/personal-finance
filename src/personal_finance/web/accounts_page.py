@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import budget, checks, service
+from .. import advice, budget, checks, service
 from ..store import connect
 from .budget_charts import balance_chart
 from .budget_page import card_note
@@ -104,6 +104,16 @@ def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     ) + "</div>"
 
 
+def _targets_note(totals: dict, targets: dict[str, int]) -> str:
+    if not targets:
+        return '<p class="muted">Aucun objectif : ils se règlent dans <a href="/advice">Conseils</a>.</p>'
+    spent, aimed = sum(totals.get(name, 0) for name in targets), sum(targets.values())
+    passed = sum(totals.get(name, 0) > cents for name, cents in targets.items())
+    return (f'<p class="muted">Catégories avec objectif : {euros(spent)} dépensés sur {euros(aimed)}, '
+            f'{passed} dépassée{"s" if passed > 1 else ""}. Ce sont les objectifs actuels, '
+            'réglés dans <a href="/advice">Conseils</a>.</p>')
+
+
 def _chosen(months: list, asked: str) -> str:
     """The month asked for, or the latest one when it holds nothing to show."""
     if not months:
@@ -111,7 +121,7 @@ def _chosen(months: list, asked: str) -> str:
     return asked if asked in dict(months) else months[-1][0]
 
 
-def _month_panel(months: list, income: dict, chosen: str, palette: Palette) -> str:
+def _month_panel(months: list, income: dict, chosen: str, palette: Palette, targets: dict[str, int]) -> str:
     if not months:
         return ""
     by_month = dict(months)
@@ -126,7 +136,7 @@ def _month_panel(months: list, income: dict, chosen: str, palette: Palette) -> s
         f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
         "<button>Afficher</button></form>"
         f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
-        f"{category_bars(by_month[chosen], palette)}</section>"
+        f"{category_bars(by_month[chosen], palette, targets)}{_targets_note(by_month[chosen], targets)}</section>"
     )
 
 
@@ -165,10 +175,11 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
         months = service.monthly_spending(conn, None)
         income = service.monthly_income(conn)
         history = service.balance_history(conn)
+        targets = advice.targets(conn)
     chosen = _chosen(months, asked)
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette)
+        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette, targets)
         + _balances(history) + _rename(accounts, renaming)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )

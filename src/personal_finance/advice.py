@@ -146,6 +146,12 @@ def lines(conn: sqlite3.Connection, s: Situation) -> list[Line]:
     return sorted(result, key=lambda line: (-line.usual_cents, line.category))
 
 
+def targets(conn: sqlite3.Connection) -> dict[str, int]:
+    """The owner's monthly targets per category, in cents."""
+    rows = conn.execute("SELECT category, target_cents FROM targets WHERE target_cents IS NOT NULL")
+    return {r["category"]: r["target_cents"] for r in rows}
+
+
 def set_target(conn: sqlite3.Connection, category: str, cents: int | None) -> None:
     """The owner's monthly target; None removes it."""
     with conn:

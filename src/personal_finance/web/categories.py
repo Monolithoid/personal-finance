@@ -90,17 +90,44 @@ def spending_charts(
     )
 
 
-def category_bars(totals: dict[str | None, int], palette: Palette) -> str:
-    """The spending of one month, one bar per hue."""
-    groups = palette.groups(totals)
-    biggest = max(cents for _, _, cents in groups)
-    if not biggest:
+def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict[str, int]) -> str:
+    """The spending of one month: one bar per category with a target, which shows what is
+    left of it or by how much it is passed, one per other hue, and the rest as "Autres"."""
+    shown = {name: palette.css(name) for name in targets}
+    shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
+    rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
+    rest = sum(cents for name, cents in totals.items() if name not in shown)
+    if rest:
+        rows.append(("Autres", OTHER, rest, None))
+    if not rows:
         return "<p>Aucune dépense ce mois-là.</p>"
-    rows = "".join(
-        f'<li><span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
-        f'<svg width="100%" height="12" aria-hidden="true"><rect class="{css}" width="{cents * 100 / biggest:.1f}%" height="12" rx="3"/></svg>'
-        f'<span class="amount">{euros(cents)}</span></li>'
-        for name, css, cents in sorted(groups, key=lambda g: (g[1] == OTHER, -g[2]))
-        if cents
-    )
-    return f'<ul class="bars">{rows}</ul>'
+    rows.sort(key=lambda r: (r[0] == "Autres" and r[1] == OTHER, -r[2], r[0]))
+    biggest = max(max(spent, target or 0) for _, _, spent, target in rows) or 1
+
+    def part(css: str, start: int, cents: int, told: str) -> str:
+        if cents <= 0:
+            return ""
+        gap = ' transform="translate(2)"' if start else ""
+        return (f'<rect class="{css}" x="{start * 100 / biggest:.1f}%" width="{cents * 100 / biggest:.1f}%" '
+                f'height="12" rx="3"{gap}><title>{escape(told)}</title></rect>')
+
+    items = ""
+    for name, css, spent, target in rows:
+        within = spent if target is None else min(spent, target)
+        bar = part(css, 0, within, f"{name} · dépensé : {euros(spent)}")
+        note = ""
+        if target is not None:
+            left = target - spent
+            told = f"reste {euros(left)}" if left >= 0 else f"dépassement de {euros(-left)}"
+            bar += part("left" if left >= 0 else "over", within, abs(left), f"{name} · {told}")
+            note = f'<small class="goal">Objectif {euros(target)} · {"<strong>" if left < 0 else ""}{told}{"</strong>" if left < 0 else ""}</small>'
+        items += (
+            f'<li><span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
+            f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
+            f'<span class="amount">{euros(spent)}</span>{note}</li>'
+        )
+    keys = ""
+    if targets:
+        keys = (f'<p class="legend">{_legend_item("Reste sur l’objectif", "left")}'
+                f'{_legend_item("Dépassement", "over")}</p>')
+    return f'<ul class="bars">{items}</ul>{keys}'
