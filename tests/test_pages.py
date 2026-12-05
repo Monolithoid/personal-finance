@@ -200,7 +200,7 @@ def test_categories_beyond_the_hues_are_grouped(client, data):
     rows = [("05/01/2026", f"ACHAT {i}", f"-{20 - i},00", f"Cat{i}", "", "") for i in range(10)]
     send(client, "x.csv", synth.account_csv(rows).encode("latin-1"), profile="credit-mutuel-account", account="main")
     home = client.get("/").text
-    assert "Cat0" in home and "Cat9" not in home and "dot c8" in home and "Autres" in home
+    assert "Cat0" in home and 'aria-hidden="true"></span>Cat9' not in home and "dot c8" in home and "Autres" in home
     assert 'class="dot c0"' in client.get("/transactions", params={"category": "Cat9"}).text
     # a filter does not repaint a category
     assert 'class="dot c2"' in client.get("/transactions", params={"category": "Cat1"}).text

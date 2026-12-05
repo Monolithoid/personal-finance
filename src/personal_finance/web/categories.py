@@ -8,6 +8,7 @@ and bar sizes are SVG attributes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from html import escape
 
 from .french import MONTHS, euros, month
@@ -90,9 +91,13 @@ def spending_charts(
     )
 
 
-def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict[str, int]) -> str:
+def category_bars(
+    totals: dict[str | None, int], palette: Palette, targets: dict[str, int], link: Callable[[str | None], str]
+) -> str:
     """The spending of one month: one bar per category with a target, which shows what is
-    left of it or by how much it is passed, one per other hue, and the rest as "Autres"."""
+    left of it or by how much it is passed, one per other hue, and the rest as "Autres",
+    whose categories are listed under it. `link` gives the address of the operations of a
+    category (None: those without one)."""
     shown = {name: palette.css(name) for name in targets}
     shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
     rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
@@ -121,13 +126,20 @@ def category_bars(totals: dict[str | None, int], palette: Palette, targets: dict
             told = f"reste {euros(left)}" if left >= 0 else f"dépassement de {euros(-left)}"
             bar += part("left" if left >= 0 else "over", within, abs(left), f"{name} · {told}")
             note = f'<small class="goal">Objectif {euros(target)} · {"<strong>" if left < 0 else ""}{told}{"</strong>" if left < 0 else ""}</small>'
-        items += (
-            f'<li><span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
-            f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
-            f'<span class="amount">{euros(spent)}</span>{note}</li>'
-        )
+        line = (f'<span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
+                f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
+                f'<span class="amount">{euros(spent)}</span>{note}')
+        if name == "Autres" and name not in shown:  # several categories: one link each
+            grouped = sorted((k for k in totals if k not in shown), key=lambda k: -totals[k])
+            links = " · ".join(
+                f'<a href="{escape(link(k))}">{escape(k or "sans catégorie")} {euros(totals[k])}</a>' for k in grouped
+            )
+            items += f'<li><div class="row">{line}<small class="goal">{links}</small></div></li>'
+        else:
+            items += f'<li><a class="row" href="{escape(link(name))}">{line}</a></li>'
+
     keys = ""
     if targets:
         keys = (f'<p class="legend">{_legend_item("Reste sur l’objectif", "left")}'
                 f'{_legend_item("Dépassement", "over")}</p>')
-    return f'<ul class="bars">{items}</ul>{keys}'
+    return f'<ul class="bars linked">{items}</ul>{keys}'

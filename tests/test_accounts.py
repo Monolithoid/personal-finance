@@ -51,3 +51,21 @@ def test_targets_beside_the_spending(client, data, tmp_path):
     assert "Vacances" in april and "reste 20,00\xa0€" in april
     march = client.get("/", params={"month": "2026-03"}).text
     assert "dépassement de 40,00\xa0€" in march and 'class="over"' in march and "1 dépassée." in march
+
+
+def test_a_category_opens_its_operations(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, HISTORY)
+    march = client.get("/", params={"month": "2026-03"}).text
+    link = "/transactions?category=Divers&amp;since=2026-03-01&amp;until=2026-03-31"
+    assert f'href="{link}"' in march
+    listed = client.get(link.replace("&amp;", "&")).text
+    assert "20/03/2026" in listed and "08/04/2026" not in listed
+
+
+def test_grouped_categories_have_their_own_links(client, data, tmp_path):
+    rows = [row(f"{i + 1:02d}/03/2026", f"ACHAT {i}", f"-{20 - i},00") for i in range(10)]
+    rows = [(r[0], r[1], r[2], f"Cat{i}" if i < 9 else "", "", r[5]) for i, r in enumerate(rows)]
+    load(connect(data / "finance.sqlite"), tmp_path, rows[::-1])
+    home = client.get("/").text
+    assert "category=Cat8&amp;since=2026-03-01" in home and "sans catégorie 11,00" in home
+    assert '<a class="row" href="/transactions?category=Cat0&amp;' in home

@@ -60,7 +60,10 @@ a.column { text-decoration: none; padding: .35rem .15rem; border-radius: 8px; bo
 a.column:hover { border-color: var(--edge); }
 a.column[aria-current] { border-color: var(--text); background: #ffffff0d; }
 a.column[aria-current] .value { color: var(--text); font-weight: 600; }
-.bars .goal { grid-column: 2 / -1; margin-top: -.6rem; padding-bottom: .35rem; }
+.bars.linked li { display: block; }
+.bars .row { display: grid; grid-template-columns: minmax(0, 9rem) minmax(2rem, 1fr) auto; align-items: center; column-gap: .75rem; min-height: 2rem; text-decoration: none; border-radius: 6px; }
+.bars a.row:hover { background: #ffffff0d; }
+.bars .goal { grid-column: 2 / -1; padding-bottom: .35rem; }
 .goal strong { color: var(--text); }
 .left { background: #414959; fill: #414959; }
 .over { background: var(--red); fill: var(--red); }
