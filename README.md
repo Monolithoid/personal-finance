@@ -91,7 +91,10 @@ The site is in French (code and documentation stay in English).
   request, with an optional instruction, the LLM comments and proposes monthly targets for some
   categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
   recurring operations, and the operations of the complete months added up per label (the 150
-  heaviest; digits and references masked, names are not), your profile and the instruction. Targets are yours
+  heaviest; digits and references masked, names are not), your profile and the instruction. With a
+  question or an instruction, a first call sends the labels of the last 24 months and the category
+  names so that the LLM picks what it is about; for that, totals per week and per month computed
+  here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
