@@ -76,7 +76,9 @@ The site is in French (code and documentation stay in English).
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
   (found from the last card statement line, otherwise said to be a guess); the current
   accounts 30 days after their last exported balance, counting only the card and the recurring
-  operations; money in, out and left for the last twelve complete months. Computed locally,
+  operations, then also the everyday spending, with a chart of both; what a usual month costs per
+  category (monthly share of the recurring debits, plus the median month of the rest over the last
+  six complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the

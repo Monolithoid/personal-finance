@@ -88,9 +88,21 @@ def test_only_complete_months(conn, tmp_path):
     assert months[1] == {"month": "2026-02", "income": 150000, "spending": 1000, "left": 149000}
 
 
+def test_usual_charges_split_fixed_from_everyday(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    months, charges = budget.usual_charges(conn)
+    assert months == ["2026-01", "2026-02", "2026-03"]
+    # the shop: 32 in January, nothing in February, 80 in March
+    assert [(c.fixed_cents, c.everyday_cents) for c in charges] == [(1000, 3200)]
+    p = budget.projection(conn)
+    path = budget.balance_path(p, 3000)
+    assert (path[0], path[-1], len(path)) == (200000, p.result_cents - 3000, 31)
+
+
 def test_page(client, data, tmp_path):
     assert "Aucun solde connu" in client.get("/budget").text
     load(connect(data / "finance.sqlite"), tmp_path, HISTORY)
     text = client.get("/budget").text
     assert "Ce qui revient régulièrement" in text and "PRLV ABONNEMENT EXEMPLE" in text
-    assert "<th>Catégorie</th>" in text and "Divers</span>" in text and text.count("<tfoot><tr><td class=\"\">TOTAL") == 2
+    assert "<th>Catégorie</th>" in text and "Divers</span>" in text and text.count("<tfoot><tr><td class=\"\">TOTAL") == 3
+    assert "Charges d’un mois habituel" in text and 'class="balance"' in text and 'class="timeline"' in text

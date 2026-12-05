@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 
 from .. import budget, service
 from ..store import connect
+from .budget_charts import balance_chart, months_chart, split_bars
 from .categories import Palette
 from .french import day, euros, month
 from .layout import page
@@ -57,7 +58,7 @@ def _card_note(due: budget.CardDue) -> str:
     return f"achats du {day(due.since.isoformat())} au {day(due.until.isoformat())}, {how}"
 
 
-def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette) -> str:
+def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None) -> str:
     if p is None:
         return ('<p class="alert">Aucun solde connu pour un compte courant : importez un export CSV du compte '
                 "pour obtenir la projection.</p>")
@@ -67,6 +68,11 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
         + _figure(f"Estimation à {budget.HORIZON_DAYS} jours", p.result_cents,
                   f"après {euros(p.income_cents)} d’entrées et {euros(p.debit_cents)} de sorties récurrentes")
     )
+    series = [("Récurrent seul", "c3", budget.balance_path(p))]
+    if everyday is not None:
+        cards += _figure("Avec les dépenses courantes", p.result_cents - everyday,
+                         f"en retirant aussi {euros(everyday)} d’un mois habituel")
+        series.append(("Avec les dépenses courantes", "c2", budget.balance_path(p, everyday)))
     rows = [
         [(escape(day(u.on.isoformat())), "nowrap"), (escape(u.item.label), ""),
          _category(u.item.category, palette), _money(u.item.amount_cents)]
@@ -77,8 +83,9 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
     listing = _table(head, rows, total) if rows else "<p>Rien de récurrent attendu.</p>"
     return (
         f'<div class="cards">{cards}</div>'
-        '<p class="muted">L’estimation ne compte que la carte en attente et ce qui revient régulièrement : '
-        "les courses et autres dépenses à venir sont à retirer.</p>"
+        '<p class="muted">La première estimation ne compte que la carte en attente et ce qui revient régulièrement. '
+        "Les dépenses courantes sont réparties également sur les jours, comme si elles étaient débitées aussitôt.</p>"
+        f'<section class="panel"><h2>Solde estimé sur {budget.HORIZON_DAYS} jours</h2>{balance_chart(p.as_of, series)}</section>'
         f'<section class="panel"><h2>Prochaines opérations attendues</h2>{listing}</section>'
     )
 
@@ -104,6 +111,28 @@ def _recurring(items: list[budget.Recurring], palette: Palette) -> str:
     )
 
 
+def _charges(used: list[str], charges: list[budget.Charge]) -> str:
+    if not used or not charges:
+        return ('<section class="panel"><h2>Charges d’un mois habituel</h2>'
+                "<p>Il faut au moins un mois complet importé.</p></section>")
+    rows = [
+        [(escape(c.category or "sans catégorie"), ""), (euros(c.fixed_cents), "amount"), (euros(c.everyday_cents), "amount"),
+         (euros(c.total_cents), "amount")]
+        for c in charges
+    ]
+    fixed, everyday = sum(c.fixed_cents for c in charges), sum(c.everyday_cents for c in charges)
+    total = [("TOTAL", ""), (euros(fixed), "amount"), (euros(everyday), "amount"), (euros(fixed + everyday), "amount")]
+    head = [("Catégorie", False), ("Fixe", True), ("Courant", True), ("Par mois", True)]
+    bars = split_bars([(c.category or "sans catégorie", c.fixed_cents, c.everyday_cents) for c in charges])
+    return (
+        '<section class="panel"><h2>Charges d’un mois habituel</h2>'
+        f'<p class="muted">Fixe : part mensuelle de ce qui revient régulièrement. Courant : mois médian du reste, de '
+        f"{escape(month(used[0]))} à {escape(month(used[-1]))}. Une dépense présente moins d’un mois sur deux n’y "
+        "compte pas ; les virements vers vos autres comptes y comptent.</p>"
+        f"{bars}{_table(head, rows, total)}</section>"
+    )
+
+
 def _months(months: list[dict]) -> str:
     if not months:
         return ""
@@ -120,7 +149,7 @@ def _months(months: list[dict]) -> str:
         f"<p>Reste d’un mois habituel : {euros(usual, plus=True)}. Mois le plus faible : "
         f"{escape(month(worst['month']))}, {euros(worst['left'], plus=True)}.</p>"
         '<p class="muted">Les virements vers vos autres comptes comptent comme des sorties.</p>'
-        f"{_table(head, rows)}</section>"
+        f"{months_chart(months)}{_table(head, rows)}</section>"
     )
 
 
@@ -131,6 +160,9 @@ def show() -> str:
         projection = budget.projection(conn, items)
         due = budget.card_due(conn)
         months = budget.months_overview(conn)
+        used, charges = budget.usual_charges(conn, items)
         palette = Palette(*service.category_ranking(conn))
-    body = _projection(projection, due, palette) + _recurring(items, palette) + _months(months)
+    everyday = sum(c.everyday_cents for c in charges) if used else None
+    body = (_projection(projection, due, palette, everyday) + _charges(used, charges)
+            + _months(months) + _recurring(items, palette))
     return page("Budget", body, "/budget")
