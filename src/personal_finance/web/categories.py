@@ -40,9 +40,10 @@ def _legend_item(name: str, css: str) -> str:
 
 
 def spending_charts(
-    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette
+    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette, chosen: str
 ) -> str:
-    """Money in beside the spending stacked by category, per month."""
+    """Money in beside the spending stacked by category, per month. Each month links to its
+    spending by category; `chosen` is the one shown there."""
     if not months:
         return ""
     stacks = [(key, palette.groups(totals), income.get(key, 0)) for key, totals in months]
@@ -65,9 +66,12 @@ def spending_charts(
                 f'<rect class="{css}" x="16" y="{y:.1f}" width="14" height="{max(height - 2, 1):.1f}">'
                 f"<title>{escape(month(key))} · {escape(name)} : {euros(cents)}</title></rect>"
             )
+        current = ' aria-current="true"' if key == chosen else ""
+        told = f"{month(key)} : rentrées {euros(got)}, dépenses {euros(total)}. Voir par catégorie"
         columns.append(
-            f'<div class="column"><svg width="30" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
-            f'<span class="value">{MONTHS[int(key[5:]) - 1]}</span></div>'
+            f'<a class="column" href="/?month={key}#month" aria-label="{escape(told)}"{current}>'
+            f'<svg width="30" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
+            f'<span class="value">{MONTHS[int(key[5:]) - 1]}</span></a>'
         )
         table.append(
             f'<tr><th scope="row">{escape(month(key))}</th><td class="amount">{euros(got)}</td>'
@@ -80,7 +84,7 @@ def spending_charts(
         f'<section class="panel"><h2>Rentrées et dépenses sur {len(months)} mois</h2>'
         f'<div class="scroll recent"><div class="timeline">{"".join(columns)}</div></div>'
         f'<p class="legend">{keys}</p>'
-        f'<p class="muted">Échelle : la plus haute barre vaut {euros(top)}. Le dernier mois peut être incomplet.</p>'
+        f'<p class="muted">Échelle : la plus haute barre vaut {euros(top)}. Le dernier mois peut être incomplet. Cliquez sur un mois pour voir ses dépenses par catégorie.</p>'
         f'<details><summary>Totaux en tableau</summary><div class="scroll"><table><thead><tr>{head}</tr></thead>'
         f'<tbody>{"".join(table)}</tbody></table></div></details></section>'
     )

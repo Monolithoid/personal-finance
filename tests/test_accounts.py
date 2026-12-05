@@ -29,7 +29,9 @@ def test_accounts_page(client, data, tmp_path):
     home = client.get("/").text
     assert "Total des soldes" in home and "Reste après" not in home and 'class="subcards"' in home and "sur 4 mois" in home
     assert "Solde en fin de mois : main" in home and 'value="2026-04" selected' in home
-    assert 'value="2026-01" selected' in client.get("/", params={"month": "2026-01"}).text
+    january = client.get("/", params={"month": "2026-01"}).text
+    assert 'value="2026-01" selected' in january and 'href="/?month=2026-02#month"' in january
+    assert january.count('aria-current="true"') == 1
     assert 'value="2026-04" selected' in client.get("/", params={"month": "<x>"}).text
     form = {"account": "main", "name": "<courant>"}
     assert client.post("/accounts/rename", data=form, follow_redirects=False).status_code == 303

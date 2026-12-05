@@ -104,12 +104,17 @@ def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     ) + "</div>"
 
 
+def _chosen(months: list, asked: str) -> str:
+    """The month asked for, or the latest one when it holds nothing to show."""
+    if not months:
+        return ""
+    return asked if asked in dict(months) else months[-1][0]
+
+
 def _month_panel(months: list, income: dict, chosen: str, palette: Palette) -> str:
     if not months:
         return ""
     by_month = dict(months)
-    if chosen not in by_month:
-        chosen = months[-1][0]
     options = "".join(
         f'<option value="{key}"{" selected" if key == chosen else ""}>{escape(month(key))}</option>'
         for key, _ in reversed(months)
@@ -149,7 +154,7 @@ def _rename(accounts: list[dict], open_: bool) -> str:
     )
 
 
-def _page(chosen: str = "", notice: str = "", status: int = 200, renaming: bool = False) -> HTMLResponse:
+def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool = False) -> HTMLResponse:
     with closing(connect()) as conn:
         told = reminder(conn)
         accounts = service.list_accounts(conn)
@@ -160,9 +165,10 @@ def _page(chosen: str = "", notice: str = "", status: int = 200, renaming: bool 
         months = service.monthly_spending(conn, None)
         income = service.monthly_income(conn)
         history = service.balance_history(conn)
+    chosen = _chosen(months, asked)
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette) + _month_panel(months, income, chosen, palette)
+        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette)
         + _balances(history) + _rename(accounts, renaming)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )

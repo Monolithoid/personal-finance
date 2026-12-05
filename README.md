@@ -72,7 +72,7 @@ The site is in French (code and documentation stay in English).
 - **Comptes**: the total of the latest balances, what the deferred-debit card still owes and what
   remains after it; one panel per account with its cards (last balance found in an export; for a card,
   the total of its latest month); money in and spending by category over twelve months; the spending of
-  a chosen month by category; the balance of each account at the end of each month (exported balances
+  a chosen month by category (picked in a list or by clicking it in the chart); the balance of each account at the end of each month (exported balances
   only); renaming an account (use the new name at the next CSV import). Spending means every debit
   except internal transfers; moves to savings count if present.
 - **Budget**: operations (with their category, and a total line) that come back every month, quarter or year (at least three

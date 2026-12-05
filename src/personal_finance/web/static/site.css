@@ -56,9 +56,14 @@ small, .value { font-size: .8rem; }
 /* a year of months: where it does not fit, it opens on the latest ones */
 .recent { direction: rtl; }
 .recent > .timeline { direction: ltr; width: max-content; min-width: 100%; }
+a.column { text-decoration: none; padding: .35rem .15rem; border-radius: 8px; border: 1px solid transparent; }
+a.column:hover { border-color: var(--edge); }
+a.column[aria-current] { border-color: var(--text); background: #ffffff0d; }
+a.column[aria-current] .value { color: var(--text); font-weight: 600; }
 /* budget charts */
 .panel > .muted + .bars, .panel > .muted + .scroll { margin-top: 1rem; }
 .timeline { display: flex; justify-content: space-around; gap: .75rem; }
+.recent > .timeline { gap: .35rem; }
 .balance { display: block; width: 100%; height: 11rem; }
 .balance .line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .balance .line.c2 { stroke: #d06a1c; }
