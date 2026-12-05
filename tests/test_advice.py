@@ -61,6 +61,11 @@ def test_pages(client, data, tmp_path, monkeypatch):
     page = client.get("/advice").text
     assert "Me conseiller" in page and "Fondé sur 3 mois complets, de janv. 2026 à mars 2026" in page
     assert "Réponse &lt;inventée&gt;" in client.post("/advice/ask").text  # nothing asked
+    sent = []
+    monkeypatch.setattr(llm, "OpenAI", lambda: sent.append(Fake()) or sent[-1])
+    page = client.post("/advice/ask", data={"focus": "les <vacances>"}).text
+    assert sent[-1].sent["owner_request"] == "les <vacances>"
+    assert page.count("les &lt;vacances&gt;</textarea>") == 1  # refills its own box only
     text = client.post("/advice/ask", data={"instruction": "x"}).text
     assert "Réponse &lt;inventée&gt;" in text and 'name="adopt"' in text
     kept = {"category": ["Divers"], "was": ["25,00"], "target": ["25,00"]}

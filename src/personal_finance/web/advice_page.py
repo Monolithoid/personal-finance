@@ -74,7 +74,7 @@ def _period(months: list[dict]) -> str:
             f"à {month(months[-1]['month'])} (au plus {advice.MONTHS}).")
 
 
-def _review(months: list[dict]) -> str:
+def _review(months: list[dict], focus: str) -> str:
     """Advice without any question."""
     if not llm.configured():
         return ""
@@ -82,7 +82,9 @@ def _review(months: list[dict]) -> str:
         '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Un conseil sans question</h2>'
         f"<p>Le LLM passe en revue votre situation : ce qui mérite attention, et quoi faire. {_period(months)}</p>"
         f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés les chiffres détaillés ci-dessous '
-        "et votre profil.</p>"
+        "et votre profil, avec la consigne s’il y en a une.</p>"
+        '<label>Consigne (facultative) <textarea name="focus" rows="2" '
+        f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(focus)}</textarea></label>'
         '<p><button class="primary">Me conseiller</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
@@ -149,7 +151,9 @@ def _targets(lines: list[advice.Line], latest: str | None) -> str:
     )
 
 
-def _page(notice: str = "", status: int = 200, price: str = "", monthly: str = "", instruction: str = "") -> HTMLResponse:
+def _page(
+    notice: str = "", status: int = 200, price: str = "", monthly: str = "", instruction: str = "", focus: str = ""
+) -> HTMLResponse:
     with closing(connect()) as conn:
         s = advice.situation(conn)
         lines = advice.lines(conn, s)
@@ -171,7 +175,7 @@ def _page(notice: str = "", status: int = 200, price: str = "", monthly: str = "
     if said:
         text = "<br>".join(escape(said).split("\n"))
         opinion = f'<section class="panel"><h2>Dernier conseil du LLM</h2><p>{text}</p></section>'
-    body = (f"{notice}{cards}{_review(s.months)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest)}"
+    body = (f"{notice}{cards}{_review(s.months, focus)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest)}"
             '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Conseils", body, "/advice"), status_code=status)
 
@@ -191,8 +195,11 @@ def compute(price: str = Form(""), monthly: str = Form(""), instruction: str = F
 
 
 @router.post("/advice/ask", response_class=HTMLResponse)
-def ask(price: str = Form(""), monthly: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
-    kept = {"price": price[:30], "monthly": monthly[:30], "instruction": instruction}
+def ask(
+    price: str = Form(""), monthly: str = Form(""), instruction: str = Form(""), focus: str = Form("")
+) -> HTMLResponse:
+    # focus: the instruction of the review without a question, kept apart to refill its own box
+    kept = {"price": price[:30], "monthly": monthly[:30], "instruction": instruction, "focus": focus}
     try:
         cents, per_month = amount(kept["price"]), amount(kept["monthly"])
     except ValueError:
@@ -204,7 +211,7 @@ def ask(price: str = Form(""), monthly: str = Form(""), instruction: str = Form(
     try:
         with closing(connect()) as conn:
             try:
-                count = advice.ask(conn, llm.OpenAI(), instruction, cents, per_month)
+                count = advice.ask(conn, llm.OpenAI(), instruction or focus, cents, per_month)
             except llm.LLMError:
                 return _refused("Le fournisseur LLM n’a pas donné de réponse utilisable "
                                 "(clé, modèle ou réseau à vérifier).", 502, **kept)

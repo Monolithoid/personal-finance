@@ -80,7 +80,7 @@ The site is in French (code and documentation stay in English).
   category (monthly share of the recurring debits, plus the median month of the rest over the last
   twelve complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
-- **Conseils** (a general review by the LLM needs no question): what could be spent today (lowest balance expected over 30 days, everyday spending
+- **Conseils** (a general review by the LLM needs no question, and takes an optional instruction): what could be spent today (lowest balance expected over 30 days, everyday spending
   included, less a safety margin set in "Mon profil") and what a usual month leaves; whether a
   purchase fits now or in how many months, and whether a subscription fits, computed locally. On
   request, with an optional instruction, the LLM comments and proposes monthly targets for some
