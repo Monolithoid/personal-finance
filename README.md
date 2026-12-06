@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request), money questions and monthly targets. Planned: child support recap for the tax return.
+file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request), money questions and monthly targets. Child support recap for the tax return.
 
 ## Quick start
 
@@ -96,6 +96,14 @@ The site is in French (code and documentation stay in English).
   names so that the LLM picks what it is about; for that, totals per week and per month computed
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
+- **Pensions** (child support): list your children, tie operations to a child (a whole transfer, or
+  split between all children) and read the total paid per child and per calendar year, to carry over
+  by hand to the tax return; nothing is filed and it is no tax advice. Operations that look like one
+  already tied, or that hold the word "pension", are suggested, and a label search finds others.
+  On request, with an optional instruction, the LLM looks through the year for forgotten ones: it
+  receives the children's first names, the year's operations not yet tied (dated, digits and references
+  masked, the largest 300), those already tied, your profile and the instruction. Its proposals are
+  not counted until you accept them; a rejected one is not proposed again.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
   usual one for that payee, a new payee (on a card, only for a large amount), a regular income more

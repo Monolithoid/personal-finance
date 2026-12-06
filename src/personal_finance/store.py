@@ -68,6 +68,18 @@ CREATE TABLE IF NOT EXISTS proposals (      -- categories waiting for the owner'
     rejected       INTEGER NOT NULL DEFAULT 0,
     turn           INTEGER NOT NULL DEFAULT 0   -- order of the answers, to review the oldest first
 );
+CREATE TABLE IF NOT EXISTS children (       -- those the owner pays support for
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS support (        -- an operation tied to a child (shared: one row per child)
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    cents          INTEGER NOT NULL,        -- the child's share of the debit, positive
+    status         TEXT NOT NULL CHECK (status IN ('confirmed', 'proposed', 'rejected')),
+    reason         TEXT,                    -- of the LLM
+    PRIMARY KEY (transaction_id, child_id)
+);
 """
 
 

@@ -145,3 +145,5 @@ ul.alert { margin: 0; list-style-position: inside; }
 .stack input, .stack select { width: 100%; min-width: 0; }
 .stack button { justify-self: start; }
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; color: var(--muted); }
+ul.plain { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .5rem; }
+form.inline { display: inline; }
