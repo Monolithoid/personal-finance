@@ -89,7 +89,7 @@ def _review(months: list[dict], focus: str) -> str:
         return ""
     return (
         '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Un conseil sans question</h2>'
-        f"<p>Le LLM passe en revue votre situation : ce qui mérite attention, et quoi faire. {_period(months)}</p>"
+        f"<p>Le Conseiller IA passe en revue votre situation : ce qui mérite attention, et quoi faire. {_period(months)}</p>"
         f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
         '<label>Consigne (facultative) <textarea name="focus" rows="2" '
         f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(focus)}</textarea></label>'
@@ -100,14 +100,14 @@ def _review(months: list[dict], focus: str) -> str:
 
 
 def _question(price: str, monthly: str, instruction: str) -> str:
-    ai = '<p class="muted">Aucune clé LLM configurée : seul le calcul est disponible.</p>'
+    ai = '<p class="muted">Conseiller IA non configuré : seul le calcul est disponible.</p>'
     if llm.configured():
         ai = (
             f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
             '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
             f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
         )
-    button = '<button class="primary" formaction="/advice/ask">Demander conseil au LLM</button>' if llm.configured() else ""
+    button = '<button class="primary" formaction="/advice/ask">Demander conseil au Conseiller IA</button>' if llm.configured() else ""
     return (
         f'<form class="panel run" method="post" action="/advice"{" data-wait" if llm.configured() else ""}><h2>Une question</h2>'
         f'<label>Prix d’un achat envisagé (€) <input name="price" inputmode="decimal" value="{escape(price)}"></label>'
@@ -145,7 +145,7 @@ def _targets(lines: list[advice.Line], latest: str | None, palette: Palette) -> 
         )
     total = sum(line.target_cents for line in lines if line.target_cents is not None)
     head = (f'<th>Catégorie</th><th class="amount">Mois habituel</th><th class="amount">{escape(month(latest))}</th>'
-            "<th>Objectif par mois</th><th>Proposition du LLM</th>")
+            "<th>Objectif par mois</th><th>Proposition du Conseiller IA</th>")
     return (
         '<form class="panel decide" method="post" action="/advice/targets"><h2>Objectifs par catégorie</h2>'
         # first button of the form: what the Enter key presses
@@ -182,7 +182,7 @@ def _page(
     opinion = ""
     if said:
         text = "<br>".join(escape(said).split("\n"))
-        opinion = f'<section class="panel"><h2>Dernier conseil du LLM</h2><p>{text}</p></section>'
+        opinion = f'<section class="panel"><h2>Dernier conseil du Conseiller IA</h2><p>{text}</p></section>'
     body = (f"{notice}{cards}{_review(s.months, focus)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest, palette)}"
             '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Conseils", body, "/advice"), status_code=status)
@@ -213,7 +213,7 @@ def ask(
     except ValueError:
         return _page(**kept)  # says which is wrong, sends nothing
     if not llm.configured():
-        return _refused("Aucune clé LLM configurée.", **kept)
+        return _refused("Conseiller IA non configuré.", **kept)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return _refused("Une demande est déjà en cours.", 409, **kept)
     try:
@@ -221,7 +221,7 @@ def ask(
             try:
                 count = advice.ask(conn, llm.OpenAI(), instruction or focus, cents, per_month)
             except llm.LLMError:
-                return _refused("Le fournisseur LLM n’a pas donné de réponse utilisable "
+                return _refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                 "(clé, modèle ou réseau à vérifier).", 502, **kept)
     finally:
         _running.release()

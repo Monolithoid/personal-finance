@@ -97,7 +97,7 @@ def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
     if p is None:
         return "", "–", ""
     new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
-    origin = "règle" if p["source"] == "regle" else "LLM"
+    origin = "règle" if p["source"] == "regle" else "Conseiller IA"
     verdict = " <small>différent</small>" if p["differs"] else ""
     text = (
         f'<span class="pill">{_pill(p["category"], p["subcategory"], palette)}</span>{new}{verdict}'
@@ -141,10 +141,10 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
         "catégories et des nouvelles déjà proposées, et jusqu’à 80 libellés déjà classés en exemple. "
         "Sans catégorie, les règles apprises passent d’abord.</p>"
         if llm.configured()
-        else '<p class="alert">Aucune clé LLM configurée : seules les règles apprises de vos opérations proposent.</p>'
+        else '<p class="alert">Conseiller IA non configuré : seules les règles apprises de vos opérations proposent.</p>'
     )
     return (
-        f'<details class="panel"{" open" if open_ else ""}><summary>Demander l’avis du LLM</summary>'
+        f'<details class="panel"{" open" if open_ else ""}><summary>Demander l’avis du Conseiller IA</summary>'
         f'<form class="run" method="post" action="/proposals/run" data-wait>{setup}<fieldset><legend>Catégories à vérifier</legend>'
         f'<div class="choices">{boxes}</div></fieldset>'
         f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
@@ -223,7 +223,7 @@ def _list_page(
     if lines:
         table = (
             '<div class="panel scroll"><table><thead><tr><th></th><th>Date</th><th>Compte</th><th>Libellé</th>'
-            f'<th>Moi</th><th>LLM ou règle</th><th class="amount">Montant</th><th></th></tr></thead><tbody>{lines}</tbody></table></div>'
+            f'<th>Moi</th><th>Conseiller IA ou règle</th><th class="amount">Montant</th><th></th></tr></thead><tbody>{lines}</tbody></table></div>'
         )
     if any(p["waiting"] for p in opinions.values()):
         table = (
@@ -368,7 +368,7 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
                 client = llm.OpenAI() if llm.configured() else None
                 counts = categorize.propose(conn, client, categories=selected, again=bool(again))
             except llm.LLMError:
-                return show("alert refused", "Le fournisseur LLM n’a pas donné de réponse utilisable "
+                return show("alert refused", "Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                             "(clé, modèle ou réseau à vérifier). Les propositions précédentes et celles déjà obtenues sont gardées.", 502)
     finally:
         _running.release()
@@ -378,7 +378,7 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
     return show(
         "notice",
         f'{counts["targets"]} opérations examinées. Nouvelles propositions : {counts["regle"]} par les règles, '
-        f'{counts["llm"]} par le LLM ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
+        f'{counts["llm"]} par le Conseiller IA ; {counts["confirmed"]} catégories confirmées ; {counts["left"]} sans avis '
         "(relancez pour continuer).",
         query={"opinion": "waiting"} if found else None,
     )

@@ -11,7 +11,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 ## Status
 
 Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
-file import, export reminder, dark interface in French), categorisation proposals (rules and LLM), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an LLM opinion on request), money questions and monthly targets. Child support recap for the tax return.
+file import, export reminder, dark interface in French), categorisation proposals (rules and AI advisor), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an AI advisor opinion on request), money questions and monthly targets. Child support recap for the tax return.
 
 ## Quick start
 
@@ -85,30 +85,32 @@ The site is in French (code and documentation stay in English).
   category (monthly share of the recurring debits, plus the median month of the rest over the last
   twelve complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
-- **Conseils** (a general review by the LLM needs no question, and takes an optional instruction): what could be spent today (lowest balance expected over 30 days, everyday spending
+- **Conseils** (a general review by the AI advisor needs no question, and takes an optional instruction): what could be spent today (lowest balance expected over 30 days, everyday spending
   included, less a safety margin set in "Mon profil") and what a usual month leaves; whether a
   purchase fits now or in how many months, and whether a subscription fits, computed locally. On
-  request, with an optional instruction, the LLM comments and proposes monthly targets for some
+  request, with an optional instruction, the AI advisor comments and proposes monthly targets for some
   categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
   recurring operations, and the operations of the complete months added up per label (the 150
   heaviest; digits and references masked, names are not), your profile and the instruction. With a
   question or an instruction, a first call sends the labels of the last 24 months and the category
-  names so that the LLM picks what it is about; for that, totals per week and per month computed
+  names so that the AI advisor picks what it is about; for that, totals per week and per month computed
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
-- **Pensions** (child support): list your children, tie operations to a child (a whole transfer, or
-  split between all children) and read the total paid per child and per calendar year, to carry over
-  by hand to the tax return; nothing is filed and it is no tax advice. Operations that look like one
+- **Impôts**, for now child support (pensions alimentaires): list your children, tie each operation
+  to the children it concerns (tick them; the amount is split equally) and read the total paid per
+  child and per calendar year, to carry over by hand to the tax return; nothing is filed. The page
+  recalls which boxes of form 2042 apply a priori (6GU, 6EL, 6EM). Operations that look like one
   already tied, or that hold the word "pension", are suggested, and a label search finds others.
-  On request, with an optional instruction, the LLM looks through the year for forgotten ones: it
-  receives the children's first names, the year's operations not yet tied (dated, digits and references
-  masked, the largest 300), those already tied, your profile and the instruction. Its proposals are
-  not counted until you accept them; a rejected one is not proposed again.
+  On request, with an optional instruction, the AI advisor looks through the year for forgotten ones
+  and says which box seems to apply to each child (a hint to check): it receives the children's first
+  names, the year's operations not yet tied (dated, digits and references masked, the largest 300),
+  those already tied, your profile and the instruction. Its proposals are not counted until you
+  accept them; a rejected one is not proposed again.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
   usual one for that payee, a new payee (on a card, only for a large amount), a regular income more
   than a week late. Each is marked "normal" or "to check" (the latter stays listed). On request, with
-  an optional instruction, the LLM gives an opinion: it receives the findings not marked normal
+  an optional instruction, the AI advisor gives an opinion: it receives the findings not marked normal
   (scrubbed labels, amounts, gaps in days), the instruction and your profile, and marks nothing.
 - **Sauvegarde**: download the whole ledger as one SQLite file (**not encrypted**, bank
   references included) and restore it later (12 MB at most; it replaces everything, the replaced
@@ -126,19 +128,19 @@ The site is in French (code and documentation stay in English).
 
 ## Categorisation
 
-**Demander l’avis du LLM**, on the operations page (or `personal-finance categorize`), checks the categories you
+**Demander l’avis du Conseiller IA**, on the operations page (or `personal-finance categorize`), checks the categories you
 select: by default the operations without one and those the bank left to categorise ("A
 catégoriser", which is never learnt from nor evaluated against). Categories set by hand can
 be checked too.
 
 The list shows the current category ("Moi") beside the guess; the
 "Avis" filter keeps the lines to correct, or only the disagreements. Agreements are only recorded;
-disagreements are in red. Only proposals of the rules come ticked, never those of the LLM nor a
+disagreements are in red. Only proposals of the rules come ticked, never those of the AI advisor nor a
 replacement. An existing category is judged by the
-LLM alone, which is not shown it, nor any example with the same label. Where there is none, rules learnt from the other
+AI advisor alone, which is not shown it, nor any example with the same label. Where there is none, rules learnt from the other
 operations come first (your choices outweigh the bank's, what you typed outweighs what you accepted;
-the same order picks the examples sent to the LLM), then an OpenAI model
-for the labels the rules do not know (at most 120 distinct labels per run). The LLM is not bound by your categories: it may suggest a clearer one (marked as new).
+the same order picks the examples sent to the AI advisor), then an OpenAI model
+for the labels the rules do not know (at most 120 distinct labels per run). The AI advisor is not bound by your categories: it may suggest a clearer one (marked as new).
 `evaluate` asks it to keep to the existing names, the only ones it can be scored on. Nothing changes
 until you accept ("Corriger" takes the proposal of one line as your category); an accepted proposal
 counts as your choice, and setting a category by hand closes its proposal. Operations already examined
@@ -159,7 +161,7 @@ Measure it on your own history before trusting it:
 
 ```bash
 personal-finance evaluate --no-llm        # rules only, nothing sent
-personal-finance evaluate --sample 200    # rules, LLM, LLM with examples, combined
+personal-finance evaluate --sample 200    # rules, AI advisor, AI advisor with examples, combined
 personal-finance evaluate --mine          # on your own choices: typed, then accepted
 ```
 

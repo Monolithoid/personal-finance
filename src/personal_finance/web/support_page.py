@@ -1,5 +1,5 @@
-"""The child support page: the children, what was paid for each in a year, operations that may
-belong to it, and the proposals of the LLM on request. Only what the owner confirms is added up."""
+"""The tax page, for now child support: the children, what was paid for each in a year, operations
+that may belong to it, and on request the proposals of the LLM. Only what the owner confirms is added up."""
 
 from __future__ import annotations
 
@@ -42,9 +42,18 @@ def _hidden(year: int, query: str = "") -> str:
     return f'<input type="hidden" name="year" value="{year}"><input type="hidden" name="q" value="{escape(query)}">'
 
 
+def _ticks(people: list[support.Child], ticked: set[int]) -> str:
+    """One box per child; an only child is ticked in advance."""
+    return "".join(
+        f'<label class="tick"><input type="checkbox" name="child" value="{c.id}"'
+        f'{" checked" if c.id in ticked or len(people) == 1 else ""}> {escape(c.name)}</label>'
+        for c in people
+    )
+
+
 def _item_row(item: support.Item, year: int, query: str, buttons: str) -> str:
     shared = "" if item.cents == -item.amount_cents else f" <small>(part de {euros(item.amount_cents)})</small>"
-    why = f"<br><small>LLM : {escape(item.reason)}</small>" if item.reason else ""
+    why = f"<br><small>Conseiller IA : {escape(item.reason)}</small>" if item.reason else ""
     return (
         f'<tr><td class="nowrap">{escape(day(item.date))}</td><td>{escape(item.label)}{why}</td>'
         f'<td class="amount">{euros(item.cents)}{shared}</td>'
@@ -58,32 +67,48 @@ def _table(rows: str) -> str:
             f"<th></th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
-def _child_panel(child: support.Child, year: int, query: str) -> str:
-    detach = '<button name="do" value="release">Détacher</button>'
-    rows = "".join(_item_row(i, year, query, detach) for i in child.items)
+def _box(child: support.Child) -> str:
+    if not child.box:
+        return ""
+    said = {support.NO_BOX: "a priori rien à déduire", support.UNKNOWN_BOX: "case à préciser"}.get(
+        child.box, f"case {child.box}")
+    why = f" — {escape(child.box_reason)}" if child.box_reason else ""
+    return f"<p><strong>Conseiller IA : {escape(said)}</strong>{why}</p>"
+
+
+def _child_panel(child: support.Child, people: list[support.Child], tied: dict[int, set[int]], year: int,
+                 query: str) -> str:
+    rows = ""
+    for item in child.items:
+        change = (
+            '<button name="do" value="release">Détacher</button>'
+            '<details><summary>Enfants concernés</summary>'
+            f'{_ticks(people, tied[item.transaction_id])}<button name="do" value="assign">Enregistrer</button></details>'
+        )
+        rows += _item_row(item, year, query, change)
     body = _table(rows) if rows else '<p class="muted">Rien de rattaché pour cette année.</p>'
     return (
         f'<section class="panel"><h2>{escape(child.name)} <span class="amount">{euros(child.total_cents)}</span></h2>'
-        f"{body}</section>"
+        f"{_box(child)}{body}</section>"
     )
 
 
 def _proposals(people: list[support.Child], year: int, query: str) -> str:
-    seen: dict[int, tuple[support.Item, list[str]]] = {}
+    seen: dict[int, tuple[support.Item, set[int]]] = {}
     for child in people:
         for item in child.proposed:
-            seen.setdefault(item.transaction_id, (item, []))[1].append(child.name)
+            seen.setdefault(item.transaction_id, (item, set()))[1].add(child.id)
     if not seen:
         return ""
-    accept = '<button class="primary" name="do" value="accept">Retenir</button> <button name="do" value="reject">Écarter</button>'
     rows = ""
-    for item, names in sorted(seen.values(), key=lambda p: (p[0].date, p[0].transaction_id)):
-        for_whom = "tous les enfants" if len(names) == len(people) > 1 else ", ".join(names)
-        full = support.Item(item.transaction_id, item.date, f"{item.label} → {for_whom}", item.account,
+    for item, ids in sorted(seen.values(), key=lambda p: (p[0].date, p[0].transaction_id)):
+        accept = (f'{_ticks(people, ids)}<button class="primary" name="do" value="accept">Retenir</button> '
+                  '<button name="do" value="reject">Écarter</button>')
+        full = support.Item(item.transaction_id, item.date, item.label, item.account,
                             -item.amount_cents, item.amount_cents, item.reason)
         rows += _item_row(full, year, query, accept)
-    return (f'<section class="panel"><h2>Propositions du LLM ({len(seen)})</h2>'
-            '<p class="muted">Pas comptées tant que vous ne les retenez pas.</p>'
+    return (f'<section class="panel"><h2>Propositions du Conseiller IA ({len(seen)})</h2>'
+            '<p class="muted">Pas comptées tant que vous ne les retenez pas. Corrigez les enfants cochés au besoin.</p>'
             f"{_table(rows)}</section>")
 
 
@@ -91,22 +116,20 @@ def _candidates(conn, people: list[support.Child], year: int, query: str) -> str
     found = support.candidates(conn, year, query)
     title = "Opérations contenant « " + escape(query) + " »" if query else "Opérations à regarder"
     if found:
-        options = "".join(f'<option value="{c.id}">{escape(c.name)}</option>' for c in people)
-        if len(people) > 1:
-            options += '<option value="all">Tous les enfants</option>'
         rows = "".join(
             f'<tr><td class="nowrap">{escape(day(r["date"]))}</td><td>{escape(r["label"])}</td>'
             f'<td class="amount">{euros(-r["amount_cents"])}</td>'
-            f'<td class="nowrap"><form method="post" action="/support/assign">{_hidden(year, query)}'
+            f'<td><form method="post" action="/support/assign">{_hidden(year, query)}'
             f'<input type="hidden" name="tx" value="{r["id"]}">'
-            f'<select name="child" aria-label="Enfant">{options}</select> <button>Rattacher</button></form></td></tr>'
+            f'{_ticks(people, set())}<button>Rattacher</button></form></td></tr>'
             for r in found
         )
         table = _table(rows)
     else:
         table = '<p class="muted">Aucune opération.</p>'
-    note = ("" if query else '<p class="muted">Ressemblent à une opération déjà rattachée, ou contiennent « pension ». '
-            "Cherchez un libellé pour en voir d’autres.</p>")
+    note = ('<p class="muted">Cochez chaque enfant concerné : le montant est partagé à parts égales entre eux.'
+            + ("" if query else " Sont listées ici les opérations qui ressemblent à une opération déjà rattachée, "
+               "ou contiennent « pension ». Cherchez un libellé pour en voir d’autres.") + "</p>")
     search = (
         '<form class="run" method="get" action="/support"><input type="hidden" name="year" '
         f'value="{year}"><label>Chercher dans les libellés <input name="q" value="{escape(query)}" maxlength="60"></label> '
@@ -115,18 +138,38 @@ def _candidates(conn, people: list[support.Child], year: int, query: str) -> str
     return f'<section class="panel"><h2>{title}</h2>{note}{search}{table}</section>'
 
 
+def _boxes_panel(people: list[support.Child], year: int) -> str:
+    totals: dict[str, int] = {}
+    for child in people:
+        if child.box in support.BOXES[:3] and child.total_cents:
+            totals[child.box] = totals.get(child.box, 0) + child.total_cents
+    summed = ""
+    if totals:
+        listed = " ; ".join(f"{box} : <strong>{euros(cents)}</strong>" for box, cents in sorted(totals.items()))
+        summed = f"<p>D’après les cases proposées par le Conseiller IA pour {year} — {listed}</p>"
+    return (
+        '<div class="panel"><p>Cases a priori (déclaration 2042, charges déductibles) : <strong>6GU</strong> pour un '
+        "enfant mineur dont vous n’avez pas la garde ; <strong>6EL</strong> (1er enfant) et <strong>6EM</strong> (2e) "
+        "pour un enfant majeur non compté à votre charge. Rien à déduire pour un enfant compté dans votre foyer "
+        f"ou en résidence alternée.</p>{summed}"
+        '<p class="muted">À vérifier avec la notice de l’année (plafonds, décision de justice antérieure à 2006, '
+        "plus de deux enfants majeurs).</p></div>"
+    )
+
+
 def _ask_form(year: int, instruction: str) -> str:
     if not llm.configured():
-        return '<p class="muted">Aucune clé LLM configurée : seules les suggestions par règles sont affichées.</p>'
+        return '<p class="muted">Conseiller IA non configuré : seules les suggestions par règles sont affichées.</p>'
     return (
         '<form class="panel run" method="post" action="/support/ask" data-wait>'
         f'<input type="hidden" name="year" value="{year}">'
         f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms des enfants, vos opérations '
         "de l’année non encore rattachées (date, libellé aux chiffres et références masqués, montant, les plus gros "
-        "d’abord), celles déjà rattachées, votre profil et la consigne. Il propose, vous décidez.</p>"
+        "d’abord), celles déjà rattachées, votre profil et la consigne. Il propose, vous décidez. Pour qu’il "
+        "indique la case de chaque enfant, précisez âges et garde dans « Mon profil » ou dans la consigne.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{support.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        '<p><button class="primary">Retrouver les oublis avec le LLM</button></p>'
+        '<p><button class="primary">Demander au Conseiller IA : oublis et cases</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -156,7 +199,11 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
         people = support.recap(conn, chosen)
         sections = _proposals(people, chosen, query)
         if people:
-            sections += "".join(_child_panel(c, chosen, query) for c in people)
+            tied: dict[int, set[int]] = {}
+            for child in people:
+                for item in child.items:
+                    tied.setdefault(item.transaction_id, set()).add(child.id)
+            sections += "".join(_child_panel(c, people, tied, chosen, query) for c in people)
             sections += _candidates(conn, people, chosen, query)
     choices = "".join(
         f'<option value="{y}"{" selected" if y == chosen else ""}>{y}</option>' for y in (known or [chosen])
@@ -169,16 +216,17 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
     )
     recap = (
         f'<p class="panel">Total {chosen} : <strong>{euros(total)}</strong> pour {len(people)} enfant(s). '
-        "<small>Pour reporter à la main : l’outil ne dépose rien et ne conseille pas fiscalement. Gardez les justificatifs "
+        "<small>Pour reporter à la main : l’outil ne dépose rien et les cases sont indicatives. Gardez les justificatifs "
         "(jugement ou convention, relevés).</small></p>"
         if people else ""
     )
     body = (
-        f"{notice}{top}{_children_form(people, chosen, query)}{recap}"
+        f"{notice}{top}<h2>Pensions alimentaires</h2>{_children_form(people, chosen, query)}{recap}"
+        f"{_boxes_panel(people, chosen)}"
         f"{_ask_form(chosen, instruction) if people else ''}{sections}"
         '<script src="/static/filters.js" defer></script><script src="/static/wait.js" defer></script>'
     )
-    return HTMLResponse(page("Pensions", body, "/support"), status_code=status)
+    return HTMLResponse(page("Impôts", body, "/support"), status_code=status)
 
 
 def _back(year: str, query: str) -> Response:
@@ -208,21 +256,32 @@ def remove_child(child: int = Form(0), year: str = Form(""), q: str = Form("")) 
     return _refused(CHILD_ERRORS[error], year, q) if error else _back(year, q)
 
 
+NO_CHILD = "Cochez au moins un enfant."
+
+
 @router.post("/support/assign")
-def assign(tx: int = Form(0), child: str = Form(""), year: str = Form(""), q: str = Form("")) -> Response:
+def assign(tx: int = Form(0), child: list[int] = Form([]), year: str = Form(""), q: str = Form("")) -> Response:
+    if not child:
+        return _refused(NO_CHILD, year, q)
     with closing(connect()) as conn:
-        done = support.assign(conn, tx, None if child == "all" else int(child) if child.isdigit() else 0)
+        done = support.assign(conn, tx, child)
     return _back(year, q) if done else _refused("Cette opération ou cet enfant n’existe plus.", year, q)
 
 
 @router.post("/support/decide")
-def decide(tx: int = Form(0), do: str = Form(""), year: str = Form(""), q: str = Form("")) -> Response:
+def decide(tx: int = Form(0), do: str = Form(""), child: list[int] = Form([]), year: str = Form(""),
+           q: str = Form("")) -> Response:
+    if do in ("assign", "accept") and not child:
+        return _refused(NO_CHILD, year, q)
     with closing(connect()) as conn:
         if do == "release":
             support.release(conn, tx)
+        elif do == "assign":
+            if not support.assign(conn, tx, child):
+                return _refused("Cette opération ou cet enfant n’existe plus.", year, q)
         elif do in ("accept", "reject"):
-            if not support.decide(conn, tx, do == "accept"):
-                return _refused("Cette proposition n’existe plus.", year, q)
+            if not support.decide(conn, tx, do == "accept", child if do == "accept" else None):
+                return _refused("Cette proposition ou cet enfant n’existe plus.", year, q)
         else:
             return _refused("Action inconnue.", year, q)
     return _back(year, q)
@@ -234,7 +293,7 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
         return _page(year, "", f'<p class="alert refused" role="alert">{text}</p>', status, instruction)
 
     if not llm.configured():
-        return refused("Aucune clé LLM configurée.", 400)
+        return refused("Conseiller IA non configuré.", 400)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return refused("Une demande est déjà en cours.", 409)
     try:
@@ -243,9 +302,9 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
                 chosen = _year(year, support.years(conn))
                 kept = support.ask(conn, llm.OpenAI(), chosen, instruction)
             except llm.LLMError:
-                return refused("Le fournisseur LLM n’a pas donné de réponse utilisable "
+                return refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                "(clé, modèle ou réseau à vérifier).", 502)
     finally:
         _running.release()
-    text = f"{kept} proposition(s) à examiner." if kept else "Le LLM n’a rien trouvé de plus."
+    text = f"{kept} proposition(s) à examiner." if kept else "Le Conseiller IA n’a rien trouvé de plus."
     return _page(year, "", f'<p class="notice" role="status">{text}</p>', instruction=instruction)
