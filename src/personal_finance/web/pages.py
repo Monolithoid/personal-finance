@@ -412,8 +412,9 @@ def decide(
 
 PRIVACY = (
     '<p class="alert">Vos données sont séparées de celles des autres utilisateurs. La personne qui '
-    "administre ce site peut techniquement les lire, et s’engage à ne pas le faire. Les demandes au "
-    "Conseiller IA en envoient une partie à OpenAI.</p>"
+    "administre ce site peut techniquement les lire, et s’engage à ne pas le faire. Pour le suivi "
+    "technique, elle voit la date de votre dernier accès, votre nombre de demandes au Conseiller IA et "
+    "si un fichier a été importé. Les demandes au Conseiller IA envoient une partie de vos données à OpenAI.</p>"
 )
 
 

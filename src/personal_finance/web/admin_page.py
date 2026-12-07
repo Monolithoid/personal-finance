@@ -1,4 +1,5 @@
-"""The owner's page to let guests in or out. It never opens anyone's data."""
+"""The owner's page to let guests in or out and follow their use of the site. Of their
+data, it only asks whether a file was imported."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from .. import guests, quota
 from ..store import is_owner
 from . import auth
+from .french import day
 from .layout import page
 
 
@@ -24,30 +26,40 @@ UNREADABLE = ('<p class="alert refused" role="alert">La liste des proches est il
 router = APIRouter(prefix="/admin", dependencies=[Depends(_owner_only)])
 
 
-def _guest(email: str) -> str:
+IMPORTED = {True: "Oui", False: "Non", None: "?"}
+COLUMNS = ("<th>Utilisateur</th><th>Dernier accès</th><th class=\"amount\">IA ce mois</th>"
+           "<th class=\"amount\">IA au total</th><th>Importation</th><th>Gestion</th>")
+
+
+def _row(email: str) -> str:
     now = quota.get(email)
     hidden = f'<input type="hidden" name="email" value="{escape(email)}">'
     limit = "" if now.limit is None else str(now.limit)
-    used = f"{now.used} demande(s) ce mois-ci" + (
-        ", sans limite" if now.limit is None else
-        f", reste {now.remaining} sur {now.limit + now.extra}" + (f" (dont {now.extra} ajoutées)" if now.extra else ""))
+    month = str(now.used) if now.limit is None else f"{now.used} / {now.limit + now.extra}"
     asked = ""
     if now.asked:
         asked = (f'<form class="filters" method="post" action="/admin/grant">{hidden}<input type="hidden" name="more" value="0">'
                  '<strong class="alert">Demande plus de demandes</strong><button>Ignorer</button></form>')
     return (
-        f'<section class="panel stack"><h2>{escape(email)}</h2><p>Conseiller IA : {used}.</p>{asked}'
+        f"<tr><th scope=\"row\">{escape(email)}{asked}</th>"
+        f'<td class="nowrap">{day(now.seen) if now.seen else "—"}</td>'
+        f'<td class="amount">{month}</td><td class="amount">{now.total}</td>'
+        f"<td>{IMPORTED[guests.has_imported(email)]}</td>"
+        f'<td><details{" open" if now.asked else ""}><summary>Gérer</summary>'
         f'<form class="filters" method="post" action="/admin/grant">{hidden}<label>Ajouter pour ce mois '
         f'<input type="number" name="more" min="1" max="{quota.MAX_REQUESTS}" required></label><button>Ajouter</button></form>'
         f'<form class="filters" method="post" action="/admin/limit">{hidden}<label>Limite par mois (vide : aucune) '
         f'<input type="number" name="limit" min="0" max="{quota.MAX_REQUESTS}" value="{limit}"></label>'
         "<button>Enregistrer la limite</button></form>"
-        f'<form method="post" action="/admin/remove">{hidden}<button>Retirer l’accès</button></form></section>'
+        f'<form method="post" action="/admin/remove">{hidden}<button>Retirer l’accès</button></form></details></td></tr>'
     )
 
 
 def _page(notice: str = "", status: int = 200) -> HTMLResponse:
-    people = "".join(_guest(email) for email in guests.list_guests())
+    people = "".join(_row(email) for email in guests.list_guests())
+    if people:
+        people = (f'<section class="panel"><div class="scroll"><table><thead><tr>{COLUMNS}</tr></thead>'
+                  f"<tbody>{people}</tbody></table></div></section>")
     body = (
         f"{notice}"
         '<form class="panel stack" method="post" action="/admin/add"><h2>Inviter un proche</h2>'

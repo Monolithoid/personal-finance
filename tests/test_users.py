@@ -1,11 +1,13 @@
 """Each person only ever sees their own data."""
 
+from datetime import date
+
 import pytest
 from fastapi.testclient import TestClient
 
 from personal_finance import guests, quota, service
 from personal_finance.store import NOBODY, connect, scoped
-from personal_finance.web import auth, pages
+from personal_finance.web import auth, french, pages
 from personal_finance.web.app import app
 
 import synth
@@ -220,3 +222,27 @@ def test_the_owner_account_cannot_be_deleted(data):
     assert "Supprimer mon compte" not in owner.get("/profile").text
     assert delete(owner, OWNER).status_code == 403
     assert count(data) == len(synth.CHECKING_OFX)
+
+
+def test_the_owner_follows_the_use_of_the_site(data):
+    owner = client(OWNER)
+
+    def row(email):
+        return owner.get("/admin").text.split(f'<th scope="row">{email}')[1].split("<details")[0]
+
+    assert "<td>Non</td>" in row(GUEST) and "—" in row(GUEST)
+    assert not (data / "users" / GUEST).exists()
+    guest = client(GUEST)
+    guest.get("/")
+    assert "<td>Non</td>" in row(GUEST)
+    upload(guest)
+    quota.count(GUEST)
+    assert "<td>Oui</td>" in row(GUEST) and french.day(date.today().isoformat()) in row(GUEST)
+    assert '<td class="amount">1 / 10</td><td class="amount">1</td>' in row(GUEST)
+    assert "<td>Non</td>" in row(OTHER) and "—" in row(OTHER)
+
+
+def test_unreadable_counters_do_not_close_the_site_to_a_guest(data):
+    (data / "quota.json").write_text("broken")
+    assert client(GUEST).get("/").status_code == 200
+    assert (data / "quota.json").read_text() == "broken"

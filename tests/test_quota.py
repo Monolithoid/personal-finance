@@ -110,7 +110,7 @@ def test_bad_grants_are_refused(fields):
 def test_a_new_month_starts_over_and_keeps_the_limit(data):
     old = {"limit": 3, "month": "2000-01", "used": 3, "extra": 5, "asked": True}
     (data / "quota.json").write_text(json.dumps({GUEST: old}))
-    assert quota.get(GUEST) == quota.Quota(3)
+    assert quota.get(GUEST) == quota.Quota(3, total=3)
 
 
 def test_unreadable_counters_give_nothing_and_are_kept(data):
