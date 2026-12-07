@@ -161,3 +161,24 @@ def test_a_csv_only_completes_an_account_imported_from_ofx(data):
     assert 'accept=".csv"' in owner.get("/import").text
     assert send_csv().status_code == 200
     assert count(data) == len(synth.CHECKING_OFX)
+
+
+def test_an_empty_balance_is_not_zero(data):
+    upload(client(OWNER), statement(balance=""))
+    assert service.account_balances(connect(data / "finance.sqlite")) == {}
+
+
+def test_no_account_is_chosen_for_a_csv(data):
+    owner = client(OWNER)
+    upload(owner)
+    assert '<select name="account" required><option value="">choisir…</option>' in owner.get("/import").text
+
+
+@pytest.mark.parametrize("content", ['["guest@gmail.com",]', '{"a": 1}'])
+def test_an_unreadable_guest_list_is_not_overwritten(data, content):
+    (data / "guests.json").write_text(content)
+    owner = client(OWNER)
+    for path in ("/admin/add", "/admin/remove"):
+        r = owner.post(path, data={"email": "new@gmail.com"})
+        assert r.status_code == 500 and "illisible" in r.text
+    assert (data / "guests.json").read_text() == content

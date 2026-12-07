@@ -19,16 +19,32 @@ MAX_GUESTS = 20
 _EMAIL = re.compile(r"[a-z0-9_%+-]+(\.[a-z0-9_%+-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
+class UnreadableList(ValueError):
+    """The saved list cannot be understood: nothing must replace it."""
+
+
 def _valid(email: object) -> bool:
     return isinstance(email, str) and len(email) <= 200 and bool(_EMAIL.fullmatch(email))
 
 
-def list_guests() -> list[str]:
-    """The guests; nobody when the file is absent or unreadable."""
+def _read() -> set[str]:
+    """The saved list; UnreadableList or OSError when there is one that cannot be read."""
     try:
         listed = json.loads((root_dir() / FILE).read_text(encoding="utf-8"))
-        return sorted({e for e in listed if _valid(e)})
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
+        return set()
+    except ValueError:
+        raise UnreadableList("unreadable guest list") from None
+    if not isinstance(listed, list):
+        raise UnreadableList("unreadable guest list")
+    return {e for e in listed if _valid(e)}
+
+
+def list_guests() -> list[str]:
+    """The guests; nobody when the list cannot be read."""
+    try:
+        return sorted(_read())
+    except (OSError, ValueError):
         return []
 
 
@@ -46,7 +62,7 @@ def add_guest(email: str) -> None:
     email = email.strip().lower()
     if not _valid(email):
         raise ValueError("invalid email address")
-    guests = {*list_guests(), email}
+    guests = _read() | {email}
     if len(guests) > MAX_GUESTS:
         raise ValueError("too many guests")
     _save(guests)
@@ -54,4 +70,4 @@ def add_guest(email: str) -> None:
 
 def remove_guest(email: str) -> None:
     """Close the access. The data folder of the guest is kept."""
-    _save(set(list_guests()) - {email.strip().lower()})
+    _save(_read() - {email.strip().lower()})

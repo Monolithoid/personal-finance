@@ -170,7 +170,6 @@ def _rename(accounts: list[dict], open_: bool) -> str:
         '<form class="stack" method="post" action="/accounts/rename">'
         f'<label>Compte <select name="account">{options}</select></label>'
         f'<label>Nouveau nom (jamais un numéro de compte) <input name="name" maxlength="{service.MAX_ACCOUNT_NAME}" required></label>'
-        '<p class="muted">Aux prochains imports CSV, indiquez le nouveau nom : l’ancien créerait un autre compte.</p>'
         "<button>Renommer</button></form></details>"
     )
 

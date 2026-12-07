@@ -18,6 +18,9 @@ def _owner_only() -> None:
         raise HTTPException(403, "Réservé à l’administrateur du site.")
 
 
+UNREADABLE = ('<p class="alert refused" role="alert">La liste des proches est illisible (guests.json) : '
+              "rien n’a été modifié. Corrigez ou supprimez ce fichier sur le serveur.</p>")
+
 router = APIRouter(prefix="/admin", dependencies=[Depends(_owner_only)])
 
 
@@ -51,6 +54,8 @@ def add(email: str = Form("")) -> Response:
         return _page('<p class="alert refused" role="alert">C’est votre propre adresse.</p>', 400)
     try:
         guests.add_guest(email)
+    except guests.UnreadableList:
+        return _page(UNREADABLE, 500)
     except ValueError:
         return _page('<p class="alert refused" role="alert">Adresse non ajoutée : adresse illisible, '
                      f"ou déjà {guests.MAX_GUESTS} proches.</p>", 400)
@@ -59,5 +64,8 @@ def add(email: str = Form("")) -> Response:
 
 @router.post("/remove")
 def remove(email: str = Form("")) -> Response:
-    guests.remove_guest(email)
+    try:
+        guests.remove_guest(email)
+    except guests.UnreadableList:
+        return _page(UNREADABLE, 500)
     return RedirectResponse("/admin", status_code=303)

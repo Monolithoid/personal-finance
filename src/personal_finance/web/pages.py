@@ -505,7 +505,7 @@ def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
         "<h2>1. Les opérations (OFX)</h2>"
         f'<label>Fichier OFX ({MAX_FILE_BYTES // (1024 * 1024)} Mo au maximum) '
         '<input type="file" name="file" accept=".ofx" required></label>'
-        '<label>Nom du compte (facultatif ; jamais un numéro de compte) '
+        '<label>Nom du compte (facultatif ; pour un compte déjà listé, reprenez son nom ; jamais un numéro de compte) '
         f'<input name="account" list="accounts" maxlength="40"></label><datalist id="accounts">{suggestions}</datalist>'
         '<button class="primary">Importer</button></form>'
         f"{_csv_form(known)}"
@@ -517,13 +517,13 @@ def _csv_form(accounts: list[str]) -> str:
     """The second step, open once an OFX file has been imported."""
     title = "<h2>2. Les catégories de la banque (CSV, facultatif)</h2>"
     if not accounts:
-        return f'<section class="panel stack">{title}<p class="muted">Importez d’abord un fichier OFX.</p></section>'
+        return f'<section class="panel stack">{title}<p class="muted">Importez d’abord le fichier OFX de votre compte (et pas seulement celui d’une carte).</p></section>'
     return (
         f'<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">{title}'
         "<p>Si l’export CSV de votre banque contient des catégories, il complète les opérations déjà importées.</p>"
         '<label>Fichier CSV <input type="file" name="file" accept=".csv" required></label>'
         f'<label>Format <select name="profile" required>{_options(list_profiles(), "", "choisir…", profile_titles())}</select></label>'
-        f'<label>Compte <select name="account">{"".join(f"<option>{escape(v)}</option>" for v in accounts)}</select></label>'
+        f'<label>Compte <select name="account" required>{_options(accounts, "", "choisir…")}</select></label>'
         "<button>Ajouter le CSV</button></form>"
     )
 
@@ -556,7 +556,7 @@ def import_upload(
             return _refused("choisissez le format du CSV")
         with closing(connect()) as conn:
             if account not in service.ofx_accounts(conn):
-                return _refused("importez d’abord le fichier OFX de ce compte, puis choisissez-le")
+                return _refused("importez d’abord le fichier OFX de ce compte (en reprenant son nom s’il existe déjà), puis choisissez-le")
     content = file.file.read(MAX_FILE_BYTES + 1)
     if len(content) > MAX_FILE_BYTES:
         return _refused("le fichier est trop volumineux", 413)

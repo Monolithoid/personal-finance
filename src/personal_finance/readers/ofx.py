@@ -49,8 +49,11 @@ def _balance(body: str) -> tuple[str, int] | None:
     block = re.search(r"<LEDGERBAL>(.*?)(?:</LEDGERBAL>|<AVAILBAL>|$)", body, re.S)
     if not block:
         return None
+    amount = _tag(block.group(1), "BALAMT")
+    if not amount:  # would be read as zero
+        return None
     try:
-        return _iso(_tag(block.group(1), "DTASOF")), parse_amount_auto(_tag(block.group(1), "BALAMT"))
+        return _iso(_tag(block.group(1), "DTASOF")), parse_amount_auto(amount)
     except ValueError:
         return None
 
