@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sqlite3
 
 from . import quota
 from .store import GUESTS, root_dir, write_private
@@ -65,6 +66,22 @@ def add_guest(email: str) -> None:
 def remove_guest(email: str) -> None:
     """Close the access. The data folder of the guest is kept."""
     _save(_read() - {email.strip().lower()})
+
+
+def has_imported(email: str) -> bool | None:
+    """Whether a listed guest has imported a file, without reading anything else of their
+    ledger and without creating or changing it; None when it cannot be told."""
+    path = root_dir() / GUESTS / email / "finance.sqlite"
+    if not path.exists():
+        return False
+    try:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            return bool(conn.execute("SELECT EXISTS (SELECT 1 FROM imports)").fetchone()[0])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
 
 
 def delete_account(email: str) -> None:

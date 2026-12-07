@@ -1,4 +1,5 @@
-"""How many requests to the AI advisor each guest has left this month.
+"""How many requests to the AI advisor each guest has left this month, and the little the
+owner follows of their use of the site: total of requests and day of the last access.
 
 Kept in a file at the root of the data folder, not in a ledger: restoring a backup must
 not give requests back. The owner is not counted.
@@ -8,7 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 
 from .store import root_dir, write_private
@@ -29,6 +30,8 @@ class Quota:
     used: int = 0  # this month
     extra: int = 0  # granted for this month only
     asked: bool = False  # the guest asked the owner for more
+    total: int = 0  # answered requests, all months
+    seen: str | None = None  # day of the last access, 'YYYY-MM-DD'
 
     @property
     def remaining(self) -> int | None:
@@ -53,9 +56,11 @@ def _read() -> dict:
 
 def _quota(entry: dict) -> Quota:
     limit = entry.get("limit", DEFAULT_LIMIT)
+    # counters saved before the total existed: their last month is all that is known
+    kept = {"total": entry.get("total", entry.get("used", 0)), "seen": entry.get("seen")}
     if entry.get("month") != _month():  # a new month: what was used or granted is over
-        return Quota(limit)
-    return Quota(limit, entry.get("used", 0), entry.get("extra", 0), entry.get("asked", False))
+        return Quota(limit, **kept)
+    return Quota(limit, entry.get("used", 0), entry.get("extra", 0), entry.get("asked", False), **kept)
 
 
 def get(email: str) -> Quota:
@@ -70,7 +75,7 @@ def _change(email: str, **changes) -> None:
     with _lock:
         saved = _read()
         now = _quota(saved.get(email, {}))
-        entry = {"limit": now.limit, "month": _month(), "used": now.used, "extra": now.extra, "asked": now.asked}
+        entry = {"month": _month(), **asdict(now)}
         entry.update({name: change(entry[name]) for name, change in changes.items()})
         saved[email] = entry
         write_private(root_dir() / FILE, json.dumps(saved))
@@ -84,7 +89,14 @@ def _checked(number: int) -> int:
 
 def count(email: str) -> None:
     """One request was answered."""
-    _change(email, used=lambda used: used + 1)
+    _change(email, used=lambda used: used + 1, total=lambda total: total + 1)
+
+
+def visit(email: str) -> None:
+    """Note the day of an access; written once a day."""
+    today = date.today().isoformat()
+    if get(email).seen != today:
+        _change(email, seen=lambda _: today)
 
 
 def ask_more(email: str) -> None:

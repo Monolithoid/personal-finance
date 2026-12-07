@@ -12,7 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from ..store import ENV_DATA_DIR, NOBODY, scoped
+from .. import quota
+from ..store import ENV_DATA_DIR, NOBODY, guest_email, scoped
 from . import accounts_page, admin_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
 from .layout import frame
 
@@ -81,6 +82,15 @@ def _too_large(request: Request) -> bool:
     return not length.isdecimal() or int(length) > limit
 
 
+def _note_visit() -> None:
+    email = guest_email()
+    if email:
+        try:
+            quota.visit(email)
+        except (OSError, quota.UnreadableQuota):
+            pass  # following the use of the site must never close it
+
+
 class NoWebSocket:
     """The gate below only sees HTTP: refuse WebSockets until one is gated too."""
 
@@ -113,6 +123,7 @@ async def gate(request: Request, call_next):
         response = JSONResponse({"detail": "Requête trop volumineuse ou de taille inconnue."}, status_code=413)
     else:
         with scoped(scope or NOBODY):
+            _note_visit()
             response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
     if not path.startswith(STATIC_PREFIX):

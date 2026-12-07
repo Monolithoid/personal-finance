@@ -77,6 +77,9 @@ every ledger, so tell your guests. The AI advisor is open to everyone, on the sa
 (one click on an advisor button, counted once an answer arrives), shown beside the buttons and in
 **Mon profil**, where more can be asked. On **Administration** the owner adds requests for the month,
 changes or lifts a guest's monthly limit (kept in `quota.json`). The owner has no limit.
+The same table follows the use of the site, one line per guest: day of the last access, requests this
+month and in total (counted since this table exists), and whether a file was imported (the only thing
+asked of their ledger).
 A guest can delete their account from **Mon profil**: their folder and counters are erased and their
 address removed (copies made outside the site, by them or by the host, are not). The command line works on the owner's data.
 
