@@ -96,7 +96,7 @@ The site is in French (code and documentation stay in English).
   names so that the AI advisor picks what it is about; for that, totals per week and per month computed
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
-- **Impôts**, for now child support (pensions alimentaires): list your children (with their birth
+- **Impôts**. Child support (pensions alimentaires): list your children (with their birth
   date to tell minors from adults: amounts are then split per box at the 18th birthday), tie each operation
   to the children it concerns (tick them; the amount is split equally) and read the total paid per
   child and per calendar year, to carry over by hand to the tax return; nothing is filed. The page
@@ -110,6 +110,11 @@ The site is in French (code and documentation stay in English).
   names and birth dates, the year's operations not yet tied (dated, digits and references masked, the largest 300),
   those already tied, your profile and the instruction. Its proposals are not counted until you
   accept them; a rejected one is not proposed again.
+  The same button then asks what else may be reported, among a closed list (donations 7UD/7UF, home
+  services 7DB, childcare 7GA, schooling 7EA to 7EF, union dues 7AC, retirement savings 6NS, care home
+  7CD, actual work expenses 1AK): it receives the year's debits grouped by label (digits and references
+  masked, the 600 largest), your profile, the instruction and the children's birth dates. You keep or
+  dismiss the operations it points at; totals are what was paid, without rates, ceilings or aids.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
   rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
   usual one for that payee, a new payee (on a card, only for a large amount), a regular income more

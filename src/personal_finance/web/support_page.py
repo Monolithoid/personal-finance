@@ -1,5 +1,6 @@
-"""The tax page, for now child support: the children, what was paid for each in a year, operations
-that may belong to it, and on request the proposals of the LLM. Only what the owner confirms is added up."""
+"""The tax page: child support (the children, what was paid for each in a year, operations that may
+belong to it), other things that may be reported, and on request the proposals of the LLM. Only what the
+owner confirms is added up."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import llm, support
+from .. import llm, support, taxes
 from ..store import connect
 from .french import day, euros
 from .layout import page
@@ -176,20 +177,79 @@ def _boxes_panel(people: list[support.Child], year: int) -> str:
     )
 
 
+LEAD_NAMES = {  # title, condition to check
+    "donation_aid": ("Dons d’aide aux personnes en difficulté", "Reçu fiscal de l’organisme. Selon la date du don, "
+                     "la notice peut prévoir une autre case (7UQ pour fin 2025)."),
+    "donation": ("Autres dons", "Reçu fiscal de l’organisme."),
+    "home_services": ("Emploi à domicile", "Salaires et charges, ou factures d’un organisme déclaré ; les aides "
+                      "reçues se déclarent à part (7DR). Avec le CESU, le montant est souvent prérempli."),
+    "childcare": ("Garde de jeunes enfants hors du domicile", "Enfant à charge de moins de 6 ans ; aides à déduire. "
+                  "Une case par enfant (7GA, 7GB, 7GC)."),
+    "schooling": ("Enfants scolarisés", "Nombre d’enfants à votre charge au collège (7EA), au lycée (7EC) ou dans "
+                  "le supérieur (7EF) au 31 décembre. Rien à ce titre pour un enfant qui n’est pas à charge."),
+    "union": ("Cotisations syndicales", "Attestation du syndicat. Rien si vous déclarez vos frais réels."),
+    "retirement": ("Épargne retraite (PER)", "Versements volontaires, dans la limite du plafond de l’avis d’impôt."),
+    "dependency": ("Hébergement d’une personne dépendante", "Hors soins, aides déduites."),
+    "work_expenses": ("Frais réels", "Remplacent l’abattement de 10 % : à ne choisir que s’ils le dépassent. "
+                      "Seule la part professionnelle compte, détail à joindre."),
+}
+
+
+def _operations(items: list[taxes.Operation], last: str) -> str:
+    """Rows of a lead; `last` is the cell holding the box or button, with {id} for the operation."""
+    rows = "".join(
+        f'<tr><td class="nowrap">{escape(day(i.date))}</td><td>{escape(i.label)}</td>'
+        f'<td class="amount">{euros(i.cents)}</td><td class="nowrap">{last.format(id=i.transaction_id)}</td></tr>'
+        for i in items
+    )
+    return _table(rows)
+
+
+def _lead(lead: taxes.Lead, year: int, query: str) -> str:
+    kind = taxes.KINDS[lead.kind]
+    name, condition = LEAD_NAMES[lead.kind]
+    total = f' — <span class="amount">{euros(lead.total_cents)}</span> retenus' if lead.items else ""
+    waiting = f" <small>({len(lead.proposed)} à examiner)</small>" if lead.proposed else ""
+    why = f"<p><strong>Conseiller IA :</strong> {escape(lead.reason)}</p>" if lead.reason else ""
+    body = f'<p class="muted">{condition}</p>{why}'
+    if lead.proposed:
+        seen = "".join(f'<input type="hidden" name="seen" value="{i.transaction_id}">' for i in lead.proposed)
+        tick = '<input type="checkbox" name="tx" value="{id}" aria-label="Retenir" checked>'
+        body += (f'<form method="post" action="/support/leads">{_hidden(year, query)}{seen}'
+                 f"{_operations(lead.proposed, tick)}"
+                 '<p><button class="primary" name="do" value="keep">Retenir les cochées, écarter les autres</button> '
+                 '<button name="do" value="reject">Tout écarter</button></p></form>')
+    if lead.items:
+        remove = '<button name="release" value="{id}">Retirer</button>'
+        body += (f'<form method="post" action="/support/leads">{_hidden(year, query)}'
+                 f"{_operations(lead.items, remove)}</form>")
+    return (f'<details class="panel"{" open" if lead.proposed else ""}><summary>{name} — case {kind.box}{total}{waiting}'
+            f"</summary>{body}</details>")
+
+
+def _leads_section(summary: str, found: list[taxes.Lead], year: int, query: str) -> str:
+    said = f'<p class="panel"><strong>Conseiller IA :</strong> {escape(summary)}</p>' if summary else ""
+    if not said and not found:
+        said = '<p class="muted">Demandez au Conseiller IA pour repérer d’autres dépenses à déclarer.</p>'
+    note = ('<p class="muted">Montants payés d’après vos comptes seulement : plafonds, taux et aides reçues ne '
+            "sont pas appliqués.</p>" if found else "")
+    return f"<h2>Autres pistes à déclarer</h2>{said}{note}" + "".join(_lead(lead, year, query) for lead in found)
+
+
 def _ask_form(year: int, instruction: str) -> str:
     if not llm.configured():
-        return '<p class="muted">Conseiller IA non configuré : seules les suggestions par règles sont affichées.</p>'
+        return '<p class="muted">Conseiller IA non configuré : seules les suggestions de pensions par règles sont affichées.</p>'
     return (
         '<form class="panel run" method="post" action="/support/ask" data-wait>'
         f'<input type="hidden" name="year" value="{year}">'
-        f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms et dates de naissance des enfants, vos opérations '
-        "de l’année non encore rattachées (date, libellé aux chiffres et références masqués, montant, les plus gros "
-        "d’abord), celles déjà rattachées, votre profil et la consigne. Il propose, vous décidez. Pour qu’il "
-        "indique la case de chaque enfant, saisissez les dates de naissance et précisez la garde dans « Mon profil » "
-        "ou dans la consigne.</p>"
+        f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms et dates de naissance des '
+        "enfants, vos dépenses de l’année (libellés aux chiffres et références masqués, dates, montants, les plus "
+        "grosses d’abord), les opérations déjà rattachées aux enfants, votre profil et la consigne. Il propose, vous "
+        "décidez. Précisez votre situation dans « Mon profil » ou la consigne : garde des enfants, emploi, "
+        "logement.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{support.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        '<p><button class="primary">Demander au Conseiller IA : oublis et cases</button></p>'
+        '<p><button class="primary">Demander au Conseiller IA : pensions et autres déductions</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -233,8 +293,9 @@ def _box_name(box: str | None) -> str:
             "autres": "autres enfants majeurs (voir la notice)"}.get(box, box)
 
 
-def _csv(people: list[support.Child], year: int) -> str:
-    """For a French spreadsheet: semicolons, decimal commas. Three blocks: children, boxes, operations."""
+def _csv(people: list[support.Child], year: int, summary: str, found: list[taxes.Lead]) -> str:
+    """For a French spreadsheet: semicolons, decimal commas. Child support (children, boxes, operations),
+    then the other leads."""
     out = io.StringIO()
     write = csv.writer(out, delimiter=";").writerow
     write([f"Pensions alimentaires {year}", "Cases indicatives, à vérifier avec la notice"])
@@ -256,6 +317,20 @@ def _csv(people: list[support.Child], year: int) -> str:
             for i in items:
                 write([_cell(c.name), day(i.date), _cell(i.label), _cell(i.account), _decimal(i.cents),
                        _decimal(-i.amount_cents), _box_name(support.box_of(plan, c, i.date)), state, _cell(i.reason)])
+    write([])
+    write(["Autres pistes à déclarer", _cell(summary)])
+    write(["Piste", "Case", "Total retenu", "Explication du Conseiller IA"])
+    for lead in found:
+        kind = taxes.KINDS[lead.kind]
+        write([LEAD_NAMES[lead.kind][0], kind.box, _decimal(lead.total_cents) if kind.summed else "",
+               _cell(lead.reason)])
+    write([])
+    write(["Piste", "Date", "Opération", "Compte", "Montant", "Case", "État"])
+    for lead in found:
+        for items, state in ((lead.items, "retenue"), (lead.proposed, "proposée, non comptée")):
+            for i in items:
+                write([LEAD_NAMES[lead.kind][0], day(i.date), _cell(i.label), _cell(i.account), _decimal(i.cents),
+                       taxes.KINDS[lead.kind].box, state])
     return "\ufeff" + out.getvalue()  # the mark tells Excel the file is UTF-8
 
 
@@ -274,6 +349,7 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
                     tied.setdefault(item.transaction_id, set()).add(child.id)
             sections += "".join(_child_panel(c, people, tied, chosen, query, str(c.id) == opened) for c in people)
             sections += _candidates(conn, people, chosen, query)
+        sections += _leads_section(taxes.summary(conn, chosen), taxes.leads(conn, chosen), chosen, query)
     choices = "".join(
         f'<option value="{y}"{" selected" if y == chosen else ""}>{y}</option>' for y in (known or [chosen])
     )
@@ -286,14 +362,14 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
     recap = (
         f'<p class="panel">Total {chosen} : <strong>{euros(total)}</strong> pour {len(people)} enfant(s). '
         "<small>Pour reporter à la main : l’outil ne dépose rien et les cases sont indicatives. Gardez les justificatifs "
-        "(jugement ou convention, relevés).</small><br>"
-        f'<a href="/support/export.csv?year={chosen}">Télécharger le détail {chosen} (CSV)</a></p>'
+        "(jugement ou convention, relevés).</small></p>"
         if people else ""
     )
+    export = f'<p><a href="/support/export.csv?year={chosen}">Télécharger le détail {chosen} (CSV)</a></p>'
     body = (
-        f"{notice}{top}<h2>Pensions alimentaires</h2>{_children_form(people, chosen, query)}{recap}"
+        f"{notice}{top}{export}{_ask_form(chosen, instruction)}<h2>Pensions alimentaires</h2>{_children_form(people, chosen, query)}{recap}"
         f"{_boxes_panel(people, chosen)}"
-        f"{_ask_form(chosen, instruction) if people else ''}{sections}"
+        f"{sections}"
         '<script src="/static/filters.js" defer></script><script src="/static/wait.js" defer></script>'
     )
     return HTMLResponse(page("Impôts", body, "/support"), status_code=status)
@@ -317,9 +393,9 @@ def show(year: str = "", q: str = "", opened: str = Query("", alias="open")) -> 
 def export(year: str = "") -> Response:
     with closing(connect()) as conn:
         chosen = _year(year, support.years(conn))
-        content = _csv(support.recap(conn, chosen), chosen)
+        content = _csv(support.recap(conn, chosen), chosen, taxes.summary(conn, chosen), taxes.leads(conn, chosen))
     return Response(content, media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="pensions-{chosen}.csv"'})
+                    headers={"Content-Disposition": f'attachment; filename="impots-{chosen}.csv"'})
 
 
 @router.post("/support/children")
@@ -374,6 +450,21 @@ def decide(tx: int = Form(0), do: str = Form(""), child: list[int] = Form([]), y
     return _back(year, q, opened)
 
 
+@router.post("/support/leads")
+def leads(do: str = Form(""), tx: list[int] = Form([]), seen: list[int] = Form([]), release: int = Form(0),
+          year: str = Form(""), q: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        if release:
+            taxes.release(conn, release)
+        elif do in ("keep", "reject"):
+            kept = set(tx) & set(seen) if do == "keep" else set()
+            if not taxes.decide(conn, kept, set(seen) - kept):
+                return _refused("Ces propositions n’existent plus.", year, q)
+        else:
+            return _refused("Action inconnue.", year, q)
+    return _back(year, q)
+
+
 @router.post("/support/ask", response_class=HTMLResponse)
 def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
     def refused(text: str, status: int) -> HTMLResponse:
@@ -385,13 +476,17 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
         return refused("Une demande est déjà en cours.", 409)
     try:
         with closing(connect()) as conn:
+            chosen = _year(year, support.years(conn))
+            failed = "Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable (clé, modèle ou réseau à vérifier)."
             try:
-                chosen = _year(year, support.years(conn))
                 kept = support.ask(conn, llm.OpenAI(), chosen, instruction)
             except llm.LLMError:
-                return refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
-                               "(clé, modèle ou réseau à vérifier).", 502)
+                return refused(failed, 502)
+            try:
+                kept += taxes.ask(conn, llm.OpenAI(), chosen, instruction)
+            except llm.LLMError:
+                return refused(failed + " L’analyse des pensions est enregistrée, pas celle des autres déductions.", 502)
     finally:
         _running.release()
-    text = f"{kept} proposition(s) à examiner." if kept else "Le Conseiller IA n’a rien trouvé de plus."
+    text = f"{kept} opération(s) proposée(s), à examiner." if kept else "Aucune nouvelle opération proposée."
     return _page(year, "", f'<p class="notice" role="status">{text}</p>', instruction=instruction)

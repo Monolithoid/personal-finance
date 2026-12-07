@@ -88,6 +88,17 @@ CREATE TABLE IF NOT EXISTS child_boxes (    -- tax return box the LLM saw for a 
     reason   TEXT,
     PRIMARY KEY (child_id, year)
 );
+CREATE TABLE IF NOT EXISTS tax_leads (      -- an operation that may go on the tax return, besides support
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    kind           TEXT NOT NULL,
+    status         TEXT NOT NULL CHECK (status IN ('confirmed', 'proposed', 'rejected'))
+);
+CREATE TABLE IF NOT EXISTS tax_notes (      -- what the LLM said of a kind for a year
+    year   INTEGER NOT NULL,
+    kind   TEXT NOT NULL,
+    reason TEXT,
+    PRIMARY KEY (year, kind)
+);
 """
 
 

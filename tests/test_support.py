@@ -214,7 +214,7 @@ def test_the_year_downloads_as_csv(client, data, tmp_path):
     support.ask(conn, Fake([{"id": "2026-03-06", "children": ["=Alice"], "reason": "même bénéficiaire"}],
                            [{"child": "=Alice", "box": "6GU", "reason": "mineur en début d’année"}]), 2026)
     answer = client.get("/support/export.csv", params={"year": "2026"})
-    assert answer.headers["content-disposition"] == 'attachment; filename="pensions-2026.csv"'
+    assert answer.headers["content-disposition"] == 'attachment; filename="impots-2026.csv"'
     lines = answer.content.decode("utf-8-sig").splitlines()
     assert "'=Alice;01/03/2008;100,00;6GU;mineur en début d’année" in lines and "6GU;100,00" in lines
     assert any(l.endswith("100,01;100,01;6EL;proposée, non comptée;même bénéficiaire") for l in lines)
