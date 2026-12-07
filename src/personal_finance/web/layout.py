@@ -7,6 +7,8 @@ import re
 from html import escape
 from pathlib import Path
 
+from ..store import is_owner
+
 # Changes with any static file: a browser must not dress a new page in an old stylesheet.
 VERSION = hashlib.sha256(
     b"".join(p.read_bytes() for p in sorted((Path(__file__).parent / "static").iterdir()))
@@ -24,8 +26,9 @@ STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</di
 
 def _nav(current: str) -> str:
     mark = ' aria-current="page"'
+    shown = LINKS + ((("/admin", "Administration"),) if is_owner() else ())
     links = "".join(
-        f'<a href="{path}"{mark if path == current else ""}>{name}</a>' for path, name in LINKS
+        f'<a href="{path}"{mark if path == current else ""}>{name}</a>' for path, name in shown
     )
     return (
         '<header><a class="brand" href="/"><img src="/static/favicon.svg" alt="personal-finance" width="44" height="44"></a>'

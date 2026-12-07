@@ -11,7 +11,6 @@ Settings are read from the environment at each use; when one is missing, nobody 
 from __future__ import annotations
 
 import os
-import re
 import secrets
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -21,6 +20,7 @@ from google.oauth2 import id_token
 from itsdangerous import BadSignature, TimestampSigner
 from pydantic import BaseModel
 
+from ..guests import list_guests
 from ..store import GUESTS, OWNER_SCOPE, root_dir
 
 # "__Host-": the browser only accepts these cookies over HTTPS, for this exact host.
@@ -31,9 +31,6 @@ NONCE_SECONDS = 3600  # time left to sign in once the sign-in page is shown
 KEY_FILE = "session.key"
 
 router = APIRouter(prefix="/auth")
-
-# A guest email names a folder: nothing that could leave it.
-_EMAIL = re.compile(r"[a-z0-9_%+-]+(\.[a-z0-9_%+-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
 class Credential(BaseModel):
@@ -48,16 +45,11 @@ def allowed_email() -> str:
     return os.environ.get("ALLOWED_EMAIL", "").strip().lower()
 
 
-def guest_emails() -> set[str]:
-    listed = os.environ.get("GUEST_EMAILS", "").lower().split(",")
-    return {e for e in (item.strip() for item in listed) if len(e) <= 200 and _EMAIL.fullmatch(e)}
-
-
 def scope_of(email: str) -> str | None:
     """The data folder an email opens, relative to the data folder; None if not allowed."""
     if email == allowed_email():
         return OWNER_SCOPE
-    return f"{GUESTS}/{email}" if email in guest_emails() else None
+    return f"{GUESTS}/{email}" if email in list_guests() else None
 
 
 def configured() -> bool:

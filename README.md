@@ -42,7 +42,6 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 | `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
 | `ALLOWED_EMAIL` | the owner's Google account (Gmail or Workspace). If it or the client ID is missing, nobody gets in |
-| `GUEST_EMAILS` | optional, comma-separated Google accounts of guests (see below) |
 | `EXPORT_REMINDER_DAYS` | optional, default 35: days without an import before the site asks for a new export |
 | `LLM_API_KEY` | optional OpenAI API key (secret, billed per use). Without it only local rules propose categories |
 | `LLM_MODEL` | optional, default `gpt-6-luna` |
@@ -68,10 +67,11 @@ data folder (`session.key`). Signing out forgets the cookie in that browser; del
 
 ## Guests
 
-Each address in `GUEST_EMAILS` gets its own ledger, profile and backups, in
+The owner adds the Google addresses of guests on the **Administration** page, which only they see
+(kept in `guests.json` in the data folder). Each guest gets their own ledger, profile and backups, in
 `$PERSONAL_FINANCE_DATA/users/<address>/`; the owner's stay at the root. A request only ever
-opens the folder of the person who signed in. Removing an address closes its access at the next
-start; delete its folder to erase its data. Nothing is encrypted: whoever runs the server can read
+opens the folder of the person who signed in. Removing an address closes its access at once;
+delete its folder to erase its data. Nothing is encrypted: whoever runs the server can read
 every ledger, so tell your guests. The AI advisor is open to everyone, on the same `LLM_API_KEY`
 (one bill; consider a spending limit at the provider). The command line works on the owner's data.
 

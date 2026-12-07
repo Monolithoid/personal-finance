@@ -128,6 +128,10 @@ def scoped(scope: str) -> Iterator[None]:
         _scope.reset(token)
 
 
+def is_owner() -> bool:
+    return _scope.get() == OWNER_SCOPE
+
+
 def is_guest() -> bool:
     return (_scope.get() or "").startswith(f"{GUESTS}/")
 

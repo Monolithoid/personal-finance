@@ -13,14 +13,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from ..store import ENV_DATA_DIR, NOBODY, scoped
-from . import accounts_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
+from . import accounts_page, admin_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
 from .layout import frame
 
 PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
-PAGES = frozenset({"/", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile"})  # visitors are sent to sign in
+PAGES = frozenset({"/", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile", "/admin"})  # visitors are sent to sign in
 # The file limit plus room for the multipart envelope and the other fields.
 MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 
@@ -51,6 +51,7 @@ app.include_router(checks_page.router)
 app.include_router(advice_page.router)
 app.include_router(support_page.router)
 app.include_router(backup_page.router)
+app.include_router(admin_page.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 

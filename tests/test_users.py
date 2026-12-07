@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from personal_finance import service
+from personal_finance import guests, service
 from personal_finance.store import NOBODY, connect, scoped
 from personal_finance.web import auth, pages
 from personal_finance.web.app import app
@@ -18,7 +18,8 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setenv("PERSONAL_FINANCE_DATA", str(tmp_path))
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "invented-client-id")
     monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
-    monkeypatch.setenv("GUEST_EMAILS", f" Guest@gmail.com ,{OTHER}")
+    guests.add_guest(" Guest@gmail.com ")
+    guests.add_guest(OTHER)
     return tmp_path
 
 
@@ -57,16 +58,37 @@ def test_backup_and_restore_stay_with_their_author(data):
     assert not (data / "before-restore.sqlite").exists()
 
 
-def test_a_removed_guest_is_out(monkeypatch):
-    guest = client(GUEST)
-    assert guest.get("/").status_code == 200
-    monkeypatch.setenv("GUEST_EMAILS", OTHER)
+def test_the_owner_lets_guests_in_and_out():
+    owner, new = client(OWNER), "new@gmail.com"
+    assert client(new).get("/").status_code == 303
+    assert owner.post("/admin/add", data={"email": " New@gmail.com "}).status_code == 303
+    guest = client(new)
+    assert guest.get("/").status_code == 200 and new in owner.get("/admin").text
+    assert owner.post("/admin/remove", data={"email": new}).status_code == 303
     assert guest.get("/").status_code == 303
 
 
+def test_a_guest_cannot_administer():
+    guest = client(GUEST)
+    assert guest.get("/admin").status_code == 403
+    assert guest.post("/admin/add", data={"email": "friend@gmail.com"}).status_code == 403
+    assert guest.post("/admin/remove", data={"email": OTHER}).status_code == 403
+    assert guests.list_guests() == [GUEST, OTHER]
+    assert 'href="/admin"' not in guest.get("/").text
+    assert 'href="/admin"' in client(OWNER).get("/").text
+
+
+def test_the_guest_list_is_private_and_fails_closed(data):
+    assert (data / "guests.json").stat().st_mode & 0o777 == 0o600
+    (data / "guests.json").write_text("not json")
+    assert client(GUEST).get("/").status_code == 303
+    assert client(OWNER).get("/").status_code == 200
+
+
 @pytest.mark.parametrize("email", ["../x@gmail.com", "a/b@gmail.com", "..@gmail.com", "nobody", ""])
-def test_an_address_cannot_name_another_folder(monkeypatch, email):
-    monkeypatch.setenv("GUEST_EMAILS", email)
+def test_an_address_cannot_name_another_folder(email):
+    with pytest.raises(ValueError):
+        guests.add_guest(email)
     assert auth.scope_of(email) is None
 
 
