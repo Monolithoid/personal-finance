@@ -203,3 +203,19 @@ def test_the_year_can_be_changed(client, data, tmp_path):
     page = client.get("/support", params={"year": "2025"}).text
     assert '<option value="2025" selected>' in page
     assert "<noscript>" not in page  # filters.js needs the button in the form, else nothing submits
+
+
+def test_the_year_downloads_as_csv(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, SUPPORT)
+    conn = connect(data / "finance.sqlite")
+    support.add_child(conn, "=Alice", "2008-03-01")
+    for tx in ids(conn, "VIR VERS A EXEMPLE")[2:3]:  # 05/02, still a minor
+        support.assign(conn, tx, [1])
+    support.ask(conn, Fake([{"id": "2026-03-06", "children": ["=Alice"], "reason": "même bénéficiaire"}],
+                           [{"child": "=Alice", "box": "6GU", "reason": "mineur en début d’année"}]), 2026)
+    answer = client.get("/support/export.csv", params={"year": "2026"})
+    assert answer.headers["content-disposition"] == 'attachment; filename="pensions-2026.csv"'
+    lines = answer.content.decode("utf-8-sig").splitlines()
+    assert "'=Alice;01/03/2008;100,00;6GU;mineur en début d’année" in lines and "6GU;100,00" in lines
+    assert any(l.endswith("100,01;100,01;6EL;proposée, non comptée;même bénéficiaire") for l in lines)
+    assert "/support/export.csv?year=2026" in client.get("/support").text

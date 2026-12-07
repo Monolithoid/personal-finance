@@ -3,6 +3,8 @@ that may belong to it, and on request the proposals of the LLM. Only what the ow
 
 from __future__ import annotations
 
+import csv
+import io
 import threading
 from contextlib import closing
 from datetime import date
@@ -216,6 +218,47 @@ def _children_form(people: list[support.Child], year: int, query: str) -> str:
     )
 
 
+def _cell(value: object) -> str:
+    """A text a spreadsheet must not take for a formula."""
+    text = str(value or "")
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
+def _decimal(cents: int) -> str:
+    return f"{cents / 100:.2f}".replace(".", ",")
+
+
+def _box_name(box: str | None) -> str:
+    return {None: "à préciser", support.UNKNOWN_BOX: "à préciser", support.NO_BOX: "rien à déduire",
+            "autres": "autres enfants majeurs (voir la notice)"}.get(box, box)
+
+
+def _csv(people: list[support.Child], year: int) -> str:
+    """For a French spreadsheet: semicolons, decimal commas. Three blocks: children, boxes, operations."""
+    out = io.StringIO()
+    write = csv.writer(out, delimiter=";").writerow
+    write([f"Pensions alimentaires {year}", "Cases indicatives, à vérifier avec la notice"])
+    write([])
+    write(["Enfant", "Né(e) le", "Total retenu", "Case selon le Conseiller IA", "Explication du Conseiller IA"])
+    for c in people:
+        write([_cell(c.name), day(c.birth_date) if c.birth_date else "", _decimal(c.total_cents),
+               _box_name(c.box) if c.box else "", _cell(c.box_reason)])
+    write([])
+    write(["Case", "Total retenu"])
+    for box, cents in sorted(support.box_totals(people).items()):
+        write([_box_name(box), _decimal(cents)])
+    write([])
+    write(["Enfant", "Date", "Opération", "Compte", "Part de l’enfant", "Montant de l’opération", "Case", "État",
+           "Commentaire du Conseiller IA"])
+    plan = support.box_plan(people)
+    for c in people:
+        for items, state in ((c.items, "retenue"), (c.proposed, "proposée, non comptée")):
+            for i in items:
+                write([_cell(c.name), day(i.date), _cell(i.label), _cell(i.account), _decimal(i.cents),
+                       _decimal(-i.amount_cents), _box_name(support.box_of(plan, c, i.date)), state, _cell(i.reason)])
+    return "\ufeff" + out.getvalue()  # the mark tells Excel the file is UTF-8
+
+
 def _page(year: str | int | None = None, query: str = "", notice: str = "", status: int = 200,
           instruction: str = "", opened: str = "") -> HTMLResponse:
     query = query[:60] if query.strip() else ""
@@ -243,7 +286,8 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
     recap = (
         f'<p class="panel">Total {chosen} : <strong>{euros(total)}</strong> pour {len(people)} enfant(s). '
         "<small>Pour reporter à la main : l’outil ne dépose rien et les cases sont indicatives. Gardez les justificatifs "
-        "(jugement ou convention, relevés).</small></p>"
+        "(jugement ou convention, relevés).</small><br>"
+        f'<a href="/support/export.csv?year={chosen}">Télécharger le détail {chosen} (CSV)</a></p>'
         if people else ""
     )
     body = (
@@ -267,6 +311,15 @@ def _refused(text: str, year: str, query: str, status: int = 400) -> HTMLRespons
 @router.get("/support", response_class=HTMLResponse)
 def show(year: str = "", q: str = "", opened: str = Query("", alias="open")) -> HTMLResponse:
     return _page(year, q, opened=opened)
+
+
+@router.get("/support/export.csv")
+def export(year: str = "") -> Response:
+    with closing(connect()) as conn:
+        chosen = _year(year, support.years(conn))
+        content = _csv(support.recap(conn, chosen), chosen)
+    return Response(content, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="pensions-{chosen}.csv"'})
 
 
 @router.post("/support/children")
