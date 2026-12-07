@@ -201,6 +201,7 @@ def _set(conn: sqlite3.Connection, transaction_id: int, child_ids: Iterable[int]
         return False
     with conn:
         conn.execute("DELETE FROM support WHERE transaction_id = ?", (transaction_id,))
+        conn.execute("DELETE FROM tax_leads WHERE transaction_id = ?", (transaction_id,))  # not counted twice
         conn.executemany(
             "INSERT INTO support (transaction_id, child_id, cents, status, reason) VALUES (?, ?, ?, ?, ?)",
             [(transaction_id, c, cents, status, reason) for c, cents in zip(ids, _split(-op["amount_cents"], len(ids)))],
