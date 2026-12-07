@@ -14,6 +14,7 @@ import json
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 
 from .categorize import key as label_key
 from .categorize import mask_profile, scrub
@@ -51,17 +52,83 @@ class Child:
     proposed: list[Item]
     box: str | None = None  # one of BOXES, as the LLM saw it for that year
     box_reason: str | None = None
+    birth_date: str | None = None
 
     @property
     def total_cents(self) -> int:
         return sum(i.cents for i in self.items)
 
+    @property
+    def majority(self) -> str | None:
+        """The day of the 18th birthday, when the birth date is known."""
+        return majority(self.birth_date) if self.birth_date else None
+
+    @property
+    def adult_cents(self) -> int:
+        """Paid from the 18th birthday on; 0 without a birth date."""
+        since = self.majority
+        return sum(i.cents for i in self.items if since and i.date >= since)
+
+
+def majority(birth_date: str) -> str:
+    born = date.fromisoformat(birth_date)
+    try:
+        return born.replace(year=born.year + 18).isoformat()
+    except ValueError:  # born on 29 February
+        return date(born.year + 18, 3, 1).isoformat()
+
+
+def box_totals(people: list[Child]) -> dict[str, int]:
+    """Confirmed cents per box. A birth date splits them at the 18th birthday (minor: 6GU; adults,
+    the oldest first: 6EL, 6EM, then "autres"); without one, the box of the LLM is used. A child
+    the LLM sees with nothing to deduct is left out."""
+    counted = [c for c in people if c.box != NO_BOX]
+    totals: dict[str, int] = {}
+
+    def add(box: str, cents: int) -> None:
+        if cents:
+            totals[box] = totals.get(box, 0) + cents
+
+    for c in counted:
+        if c.birth_date:
+            add("6GU", c.total_cents - c.adult_cents)
+        elif c.box in BOXES[:3]:
+            add(c.box, c.total_cents)
+    adults = sorted((c for c in counted if c.adult_cents), key=lambda c: (c.birth_date, c.id))
+    taken = [box for box in ("6EL", "6EM") if box not in totals]  # not those a child without a date holds
+    for n, c in enumerate(adults):
+        add(taken[n] if n < len(taken) else "autres", c.adult_cents)
+    return totals
+
 
 def children(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return conn.execute("SELECT id, name FROM children ORDER BY id").fetchall()
+    return conn.execute("SELECT id, name, birth_date FROM children ORDER BY id").fetchall()
 
 
-def add_child(conn: sqlite3.Connection, name: str) -> str | None:
+def _birth_date(value: str) -> str | None:
+    """'' is no date (None); anything else must be a past day since 1900, or ValueError."""
+    if not value.strip():
+        return None
+    born = date.fromisoformat(value.strip())
+    if not date(1900, 1, 1) <= born <= date.today():
+        raise ValueError(value)
+    return born.isoformat()
+
+
+def set_birth_date(conn: sqlite3.Connection, child_id: int, value: str) -> str | None:
+    """None when saved, else why not. What the LLM said of this child's box no longer holds."""
+    try:
+        born = _birth_date(value)
+    except ValueError:
+        return "date"
+    with conn:
+        if not conn.execute("UPDATE children SET birth_date = ? WHERE id = ?", (born, child_id)).rowcount:
+            return "unknown"
+        conn.execute("DELETE FROM child_boxes WHERE child_id = ?", (child_id,))
+    return None
+
+
+def add_child(conn: sqlite3.Connection, name: str, birth_date: str = "") -> str | None:
     """None when added, else why not (in English, for the page to translate)."""
     name = " ".join(name.split())
     if not name:
@@ -71,8 +138,12 @@ def add_child(conn: sqlite3.Connection, name: str) -> str | None:
     if len(children(conn)) >= MAX_CHILDREN:
         return "many"
     try:
+        born = _birth_date(birth_date)
+    except ValueError:
+        return "date"
+    try:
         with conn:
-            conn.execute("INSERT INTO children (name) VALUES (?)", (name,))
+            conn.execute("INSERT INTO children (name, birth_date) VALUES (?, ?)", (name, born))
     except sqlite3.IntegrityError:
         return "taken"
     return None
@@ -167,7 +238,7 @@ def recap(conn: sqlite3.Connection, year: int) -> list[Child]:
         Child(c["id"], c["name"],
               [item(r) for r in confirmed if r["child_id"] == c["id"]],
               [item(r) for r in proposed if r["child_id"] == c["id"]],
-              *boxes.get(c["id"], (None, None)))
+              *boxes.get(c["id"], (None, None)), c["birth_date"])
         for c in children(conn)
     ]
 
@@ -184,12 +255,11 @@ def _undecided(conn: sqlite3.Connection, year: int) -> list[sqlite3.Row]:
 
 
 def candidates(conn: sqlite3.Connection, year: int, query: str = "") -> list[sqlite3.Row]:
-    """Debits of the year tied to nobody. With a query: those whose label contains it.
+    """Debits of the year tied to nobody. With a query: those whose label contains it, spaces included.
     Without: those that read like a confirmed one (any year) or hold a support word."""
-    query = " ".join(query.split()).upper()
     rows = _undecided(conn, year)
-    if query:
-        found = [r for r in rows if query in r["label"].upper()]
+    if query.strip():  # spaces count: padded, so that "PA " also finds a label ending in PA
+        found = [r for r in rows if query.upper() in f" {r['label']} ".upper()]
     else:
         known = {
             label_key({"label": r["label"], "amount_cents": -1})
@@ -212,8 +282,8 @@ def _text(value: object, limit: int) -> str:
 
 SYSTEM = (
     "You help the owner of a personal bank account in France list the child support they paid "
-    "(pension alimentaire), to report it by hand on their tax return. children are the names the "
-    "owner gave. confirmed shows operations the owner already tied to a child: look for others like "
+    "(pension alimentaire), to report it by hand on their tax return. children are those the owner "
+    "listed, with their birth date when known: a child is an adult from the 18th birthday. confirmed shows operations the owner already tied to a child: look for others like "
     "them in operations (same payee, similar amount, similar rhythm), including transfers whose label "
     "is unclear and direct expenses for a child. Only propose an operation you have a reason for; "
     "reason: a short sentence in French, which names the similarity with a confirmed operation or what "
@@ -261,7 +331,7 @@ def ask(conn: sqlite3.Connection, llm, year: int, instruction: str = "") -> int:
             "year": year,
             "owner_context": mask_profile(get_profile(conn)),
             "owner_request": mask_profile(instruction.strip()[:MAX_INSTRUCTION]),
-            "children": [c["name"] for c in people],
+            "children": [{"name": c["name"], "birth_date": c["birth_date"]} for c in people],
             "confirmed": examples,
             "operations": [
                 {"id": n, "date": r["date"], "label": scrub(r["label"]), "amount": r["amount_cents"] / 100}

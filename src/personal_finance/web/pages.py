@@ -187,7 +187,7 @@ def _list_page(
         "category": category or None,
         "since": _day(query.get("since", "")),
         "until": _day(query.get("until", "")),
-        "text": q.strip() or None,
+        "text": q if q.strip() else None,
         "waiting": opinion == "waiting",
     }
     with closing(connect()) as conn:

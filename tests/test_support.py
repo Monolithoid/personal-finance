@@ -1,6 +1,7 @@
 import json
 
 from personal_finance import support
+from personal_finance.service import list_transactions
 from personal_finance.store import connect
 
 from test_budget import load, row
@@ -160,3 +161,38 @@ def test_support_page(client, data, tmp_path):
     assert client.post("/support/children/remove", data={"child": "1"}, follow_redirects=False).status_code == 303
     assert client.get("/support", params={"year": "<x>", "q": "<b>"}).status_code == 200
     assert client.post("/support/ask", data={"year": "2026"}).status_code == 400  # no key
+
+
+def test_birth_dates_split_the_boxes_at_majority(conn, tmp_path):
+    load(conn, tmp_path, SUPPORT)
+    assert support.add_child(conn, "Alice", "2008-03-01") is None and support.add_child(conn, "Bob") is None
+    assert support.add_child(conn, "Zoé", "3000-01-01") == "date" and support.add_child(conn, "Zoé", "x") == "date"
+    alice, bob = (c["id"] for c in support.children(conn))
+    for tx in ids(conn, "VIR VERS A EXEMPLE")[1:]:  # 05/01, 05/02 and 06/03/2026
+        assert support.assign(conn, tx, [alice])
+    assert support.box_totals(support.recap(conn, 2026)) == {"6GU": 20000, "6EL": 10001}  # adult on 01/03
+    assert support.set_birth_date(conn, alice, "") is None and support.box_totals(support.recap(conn, 2026)) == {}
+    assert support.set_birth_date(conn, bob, "2015-05-05") is None and support.set_birth_date(conn, 99, "") == "unknown"
+    assert support.set_birth_date(conn, bob, "05/05/2015") == "date"
+    assert support.majority("2008-02-29") == "2026-03-01"
+
+
+def test_spaces_count_in_a_search(conn, tmp_path):
+    load(conn, tmp_path, [row("07/04/2026", "VIR PA EXEMPLE", "-10,00"), row("06/04/2026", "PAIEMENT EXEMPLE", "-10,00"),
+                          row("05/04/2026", "VIR EXEMPLE PA", "-10,00")])
+    for found in (support.candidates(conn, 2026, "PA "), list_transactions(conn, text="PA ")):
+        assert sorted(r["label"] for r in found) == ["VIR EXEMPLE PA", "VIR PA EXEMPLE"]
+
+
+def test_child_panels_fold(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, SUPPORT)
+    client.post("/support/children", data={"name": "Alice", "birth_date": "2000-01-01"})
+    tx = ids(connect(data / "finance.sqlite"), "COMMERCE EXEMPLE")[0]
+    client.post("/support/assign", data={"tx": tx, "child": ["1"]})
+    page = client.get("/support", params={"year": "2026", "q": "PA "}).text
+    assert 'value="PA "' in page and "Majeur toute l’année 2026" in page and "6EL" in page
+    assert '<details class="panel"><summary>Alice' in page
+    assert '<details class="panel" open><summary>Alice' in client.get("/support", params={"open": "1"}).text
+    done = client.post("/support/decide", data={"tx": tx, "do": "assign", "child": ["1"], "open": "1"}, follow_redirects=False)
+    assert "open=1" in done.headers["location"]
+    assert client.post("/support/children/birth", data={"child": "1", "birth_date": "x"}).status_code == 400

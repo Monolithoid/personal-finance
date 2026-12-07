@@ -9,7 +9,7 @@ from datetime import date
 from html import escape
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import llm, support
@@ -25,6 +25,7 @@ CHILD_ERRORS = {
     "taken": "Un enfant porte déjà ce prénom.",
     "unknown": "Cet enfant n’existe plus.",
     "used": "Des opérations confirmées sont rattachées à cet enfant : détachez-les d’abord.",
+    "date": "Date de naissance invalide.",
 }
 
 router = APIRouter()
@@ -38,8 +39,10 @@ def _year(value: str | int | None, known: list[int]) -> int:
     return year if year in known else (known[0] if known else date.today().year)
 
 
-def _hidden(year: int, query: str = "") -> str:
-    return f'<input type="hidden" name="year" value="{year}"><input type="hidden" name="q" value="{escape(query)}">'
+def _hidden(year: int, query: str = "", opened: int = 0) -> str:
+    """`opened`: the child whose panel stays unfolded after the action."""
+    kept = f'<input type="hidden" name="open" value="{opened}">' if opened else ""
+    return f'<input type="hidden" name="year" value="{year}"><input type="hidden" name="q" value="{escape(query)}">{kept}'
 
 
 def _ticks(people: list[support.Child], ticked: set[int]) -> str:
@@ -51,13 +54,13 @@ def _ticks(people: list[support.Child], ticked: set[int]) -> str:
     )
 
 
-def _item_row(item: support.Item, year: int, query: str, buttons: str) -> str:
+def _item_row(item: support.Item, year: int, query: str, buttons: str, opened: int = 0) -> str:
     shared = "" if item.cents == -item.amount_cents else f" <small>(part de {euros(item.amount_cents)})</small>"
     why = f"<br><small>Conseiller IA : {escape(item.reason)}</small>" if item.reason else ""
     return (
         f'<tr><td class="nowrap">{escape(day(item.date))}</td><td>{escape(item.label)}{why}</td>'
         f'<td class="amount">{euros(item.cents)}{shared}</td>'
-        f'<td class="nowrap"><form method="post" action="/support/decide">{_hidden(year, query)}'
+        f'<td class="nowrap"><form method="post" action="/support/decide">{_hidden(year, query, opened)}'
         f'<input type="hidden" name="tx" value="{item.transaction_id}">{buttons}</form></td></tr>'
     )
 
@@ -76,8 +79,19 @@ def _box(child: support.Child) -> str:
     return f"<p><strong>Conseiller IA : {escape(said)}</strong>{why}</p>"
 
 
+def _age(child: support.Child, year: int) -> str:
+    since = child.majority
+    if not since:
+        return ""
+    if since <= f"{year}-01-01":
+        return f"Majeur toute l’année {year}"
+    if since > f"{year}-12-31":
+        return f"Mineur toute l’année {year}"
+    return f"Majorité le {day(since)} : {euros(child.adult_cents)} payés à partir de ce jour"
+
+
 def _child_panel(child: support.Child, people: list[support.Child], tied: dict[int, set[int]], year: int,
-                 query: str) -> str:
+                 query: str, opened: bool) -> str:
     rows = ""
     for item in child.items:
         change = (
@@ -85,11 +99,13 @@ def _child_panel(child: support.Child, people: list[support.Child], tied: dict[i
             '<details><summary>Enfants concernés</summary>'
             f'{_ticks(people, tied[item.transaction_id])}<button name="do" value="assign">Enregistrer</button></details>'
         )
-        rows += _item_row(item, year, query, change)
+        rows += _item_row(item, year, query, change, child.id)
     body = _table(rows) if rows else '<p class="muted">Rien de rattaché pour cette année.</p>'
+    age = _age(child, year)
     return (
-        f'<section class="panel"><h2>{escape(child.name)} <span class="amount">{euros(child.total_cents)}</span></h2>'
-        f"{_box(child)}{body}</section>"
+        f'<details class="panel"{" open" if opened else ""}><summary>{escape(child.name)} — '
+        f'<span class="amount">{euros(child.total_cents)}</span> <small>({len(child.items)} opération(s))</small></summary>'
+        f'{f"<p>{age}</p>" if age else ""}{_box(child)}{body}</details>'
     )
 
 
@@ -139,14 +155,15 @@ def _candidates(conn, people: list[support.Child], year: int, query: str) -> str
 
 
 def _boxes_panel(people: list[support.Child], year: int) -> str:
-    totals: dict[str, int] = {}
-    for child in people:
-        if child.box in support.BOXES[:3] and child.total_cents:
-            totals[child.box] = totals.get(child.box, 0) + child.total_cents
+    totals = support.box_totals(people)
     summed = ""
     if totals:
-        listed = " ; ".join(f"{box} : <strong>{euros(cents)}</strong>" for box, cents in sorted(totals.items()))
-        summed = f"<p>D’après les cases proposées par le Conseiller IA pour {year} — {listed}</p>"
+        order = (*support.BOXES[:3], "autres")
+        listed = " ; ".join(
+            f'{"autres enfants majeurs (voir la notice)" if box == "autres" else box} : <strong>{euros(totals[box])}</strong>'
+            for box in order if box in totals)
+        summed = (f"<p>Montants {year} par case, d’après les dates de naissance (à défaut, l’avis du Conseiller IA) — "
+                  f"{listed}</p>")
     return (
         '<div class="panel"><p>Cases a priori (déclaration 2042, charges déductibles) : <strong>6GU</strong> pour un '
         "enfant mineur dont vous n’avez pas la garde ; <strong>6EL</strong> (1er enfant) et <strong>6EM</strong> (2e) "
@@ -163,10 +180,11 @@ def _ask_form(year: int, instruction: str) -> str:
     return (
         '<form class="panel run" method="post" action="/support/ask" data-wait>'
         f'<input type="hidden" name="year" value="{year}">'
-        f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms des enfants, vos opérations '
+        f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms et dates de naissance des enfants, vos opérations '
         "de l’année non encore rattachées (date, libellé aux chiffres et références masqués, montant, les plus gros "
         "d’abord), celles déjà rattachées, votre profil et la consigne. Il propose, vous décidez. Pour qu’il "
-        "indique la case de chaque enfant, précisez âges et garde dans « Mon profil » ou dans la consigne.</p>"
+        "indique la case de chaque enfant, saisissez les dates de naissance et précisez la garde dans « Mon profil » "
+        "ou dans la consigne.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{support.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
         '<p><button class="primary">Demander au Conseiller IA : oublis et cases</button></p>'
@@ -175,24 +193,32 @@ def _ask_form(year: int, instruction: str) -> str:
     )
 
 
+def _date_input(value: str = "") -> str:
+    return (f'<label>Né(e) le <input type="date" name="birth_date" value="{escape(value)}" min="1900-01-01" '
+            f'max="{date.today().isoformat()}"></label>')
+
+
 def _children_form(people: list[support.Child], year: int, query: str) -> str:
     items = "".join(
-        f'<li>{escape(c.name)} <form class="inline" method="post" action="/support/children/remove">{_hidden(year, query)}'
-        f'<input type="hidden" name="child" value="{c.id}"><button>Retirer</button></form></li>'
+        f'<li><form class="run" method="post" action="/support/children/birth">{_hidden(year, query)}'
+        f'<input type="hidden" name="child" value="{c.id}"><strong>{escape(c.name)}</strong> '
+        f'{_date_input(c.birth_date or "")} <button>Enregistrer</button> '
+        '<button formaction="/support/children/remove">Retirer</button></form></li>'
         for c in people
     )
     listing = f'<ul class="plain">{items}</ul>' if items else '<p class="muted">Aucun enfant pour l’instant.</p>'
+    missing = any(not c.birth_date for c in people)
     return (
-        f'<details class="panel"{"" if people else " open"}><summary>Enfants ({len(people)})</summary>{listing}'
+        f'<details class="panel"{"" if people and not missing else " open"}><summary>Enfants ({len(people)})</summary>{listing}'
         f'<form class="run" method="post" action="/support/children">{_hidden(year, query)}'
-        f'<label>Prénom <input name="name" maxlength="{support.MAX_NAME}" required></label> <button>Ajouter</button></form>'
-        "</details>"
+        f'<label>Prénom <input name="name" maxlength="{support.MAX_NAME}" required></label> {_date_input()} '
+        "<button>Ajouter</button></form></details>"
     )
 
 
 def _page(year: str | int | None = None, query: str = "", notice: str = "", status: int = 200,
-          instruction: str = "") -> HTMLResponse:
-    query = " ".join(query.split())[:60]
+          instruction: str = "", opened: str = "") -> HTMLResponse:
+    query = query[:60] if query.strip() else ""
     with closing(connect()) as conn:
         known = support.years(conn)
         chosen = _year(year, known)
@@ -203,7 +229,7 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
             for child in people:
                 for item in child.items:
                     tied.setdefault(item.transaction_id, set()).add(child.id)
-            sections += "".join(_child_panel(c, people, tied, chosen, query) for c in people)
+            sections += "".join(_child_panel(c, people, tied, chosen, query, str(c.id) == opened) for c in people)
             sections += _candidates(conn, people, chosen, query)
     choices = "".join(
         f'<option value="{y}"{" selected" if y == chosen else ""}>{y}</option>' for y in (known or [chosen])
@@ -229,8 +255,9 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
     return HTMLResponse(page("Impôts", body, "/support"), status_code=status)
 
 
-def _back(year: str, query: str) -> Response:
-    return RedirectResponse("/support?" + urlencode({"year": year, "q": query}), status_code=303)
+def _back(year: str, query: str, opened: str = "") -> Response:
+    kept = {"year": year, "q": query, **({"open": opened} if opened else {})}
+    return RedirectResponse("/support?" + urlencode(kept), status_code=303)
 
 
 def _refused(text: str, year: str, query: str, status: int = 400) -> HTMLResponse:
@@ -238,14 +265,21 @@ def _refused(text: str, year: str, query: str, status: int = 400) -> HTMLRespons
 
 
 @router.get("/support", response_class=HTMLResponse)
-def show(year: str = "", q: str = "") -> HTMLResponse:
-    return _page(year, q)
+def show(year: str = "", q: str = "", opened: str = Query("", alias="open")) -> HTMLResponse:
+    return _page(year, q, opened=opened)
 
 
 @router.post("/support/children")
-def add_child(name: str = Form(""), year: str = Form(""), q: str = Form("")) -> Response:
+def add_child(name: str = Form(""), birth_date: str = Form(""), year: str = Form(""), q: str = Form("")) -> Response:
     with closing(connect()) as conn:
-        error = support.add_child(conn, name)
+        error = support.add_child(conn, name, birth_date)
+    return _refused(CHILD_ERRORS[error], year, q) if error else _back(year, q)
+
+
+@router.post("/support/children/birth")
+def set_birth_date(child: int = Form(0), birth_date: str = Form(""), year: str = Form(""), q: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        error = support.set_birth_date(conn, child, birth_date)
     return _refused(CHILD_ERRORS[error], year, q) if error else _back(year, q)
 
 
@@ -270,7 +304,7 @@ def assign(tx: int = Form(0), child: list[int] = Form([]), year: str = Form(""),
 
 @router.post("/support/decide")
 def decide(tx: int = Form(0), do: str = Form(""), child: list[int] = Form([]), year: str = Form(""),
-           q: str = Form("")) -> Response:
+           q: str = Form(""), opened: str = Form("", alias="open")) -> Response:
     if do in ("assign", "accept") and not child:
         return _refused(NO_CHILD, year, q)
     with closing(connect()) as conn:
@@ -284,7 +318,7 @@ def decide(tx: int = Form(0), do: str = Form(""), child: list[int] = Form([]), y
                 return _refused("Cette proposition ou cet enfant n’existe plus.", year, q)
         else:
             return _refused("Action inconnue.", year, q)
-    return _back(year, q)
+    return _back(year, q, opened)
 
 
 @router.post("/support/ask", response_class=HTMLResponse)
