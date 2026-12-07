@@ -7,11 +7,9 @@ backup must not let a removed guest back in.
 from __future__ import annotations
 
 import json
-import os
 import re
-import secrets
 
-from .store import root_dir
+from .store import root_dir, write_private
 
 FILE = "guests.json"
 MAX_GUESTS = 20
@@ -49,13 +47,7 @@ def list_guests() -> list[str]:
 
 
 def _save(emails: set[str]) -> None:
-    folder = root_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temporary = folder / f"{FILE}.{secrets.token_hex(4)}"
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-        json.dump(sorted(emails), file)
-    os.replace(temporary, folder / FILE)
+    write_private(root_dir() / FILE, json.dumps(sorted(emails)))
 
 
 def add_guest(email: str) -> None:

@@ -13,7 +13,7 @@ from .. import checks, llm
 from ..store import connect
 from .french import day, euros
 from .layout import page
-from .running import PersonalLock
+from . import advisor
 
 TITLES = {
     "double": "Doubles débits possibles",
@@ -23,7 +23,7 @@ TITLES = {
     "new": "Nouveaux bénéficiaires",
 }
 ADVICE = {checks.NORMAL: "normal", checks.VERIFY: "à vérifier"}
-_running = PersonalLock()
+_running = advisor.RUNNING
 
 router = APIRouter()
 
@@ -78,7 +78,7 @@ def _ask_form(instruction: str) -> str:
         "la consigne. Il donne un avis, il ne classe rien.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{checks.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        '<p><button class="primary">Demander l’analyse au Conseiller IA</button></p>'
+        f'{advisor.reminder()}<p><button class="primary"{advisor.disabled()}>Demander l’analyse au Conseiller IA</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -135,12 +135,14 @@ def analyse(instruction: str = Form("")) -> HTMLResponse:
 
     if not llm.configured():
         return refused("Conseiller IA non configuré.", 400)
+    if advisor.exhausted():
+        return refused(advisor.EXHAUSTED, 429)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return refused("Une demande est déjà en cours.", 409)
     try:
         with closing(connect()) as conn:
             try:
-                done = checks.analyse(conn, llm.OpenAI(), instruction)
+                done = checks.analyse(conn, advisor.Metered(), instruction)
             except llm.LLMError:
                 return refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                "(clé, modèle ou réseau à vérifier).", 502)

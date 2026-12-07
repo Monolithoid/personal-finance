@@ -110,8 +110,8 @@ def test_one_person_asking_the_advisor_does_not_block_another():
 
 
 def test_only_guests_are_warned_about_the_host():
-    assert "héberge" in client(GUEST).get("/").text
-    assert "héberge" not in client(OWNER).get("/").text
+    assert "administre ce site" in client(GUEST).get("/").text
+    assert "administre ce site" not in client(OWNER).get("/").text
 
 
 def statement(balance="250.10", on="20260115", org="Banque Exemple"):

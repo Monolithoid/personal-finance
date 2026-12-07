@@ -20,21 +20,21 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import advice, categorize, llm, service
+from .. import advice, categorize, llm, quota, service
 from ..readers.csv_profile import list_profiles, profile_titles
-from ..store import connect, is_guest
+from ..store import connect, guest_email, is_guest
 from .advice_page import amount, typed
 from .categories import Palette
 from .french import day, euros, message, month
 from .layout import page
-from .running import PersonalLock
+from . import advisor
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
 DEFAULT_REMINDER_DAYS = 35
 MAX_NAME = categorize.MAX_NAME  # characters of a category or subcategory
 SURE = 0.8  # proposals of a rule at least this sure come already ticked
-_running = PersonalLock()
+_running = advisor.RUNNING
 FILTER_KEYS = ("account", "category", "since", "until", "q", "opinion", "page")
 DECISIONS = {"accept": "validées", "reject": "rejetées"}
 TransactionId = PathParam(ge=1, le=2**62)
@@ -143,13 +143,16 @@ def _run_form(choices: list[tuple[str, int, bool]], selected: set[str] | None, a
         if llm.configured()
         else '<p class="alert">Conseiller IA non configuré : seules les règles apprises de vos opérations proposent.</p>'
     )
+    off = ""
+    if llm.configured():
+        setup, off = advisor.reminder() + setup, advisor.disabled()
     return (
         f'<details class="panel"{" open" if open_ else ""}><summary>Demander l’avis du Conseiller IA</summary>'
         f'<form class="run" method="post" action="/proposals/run" data-wait>{setup}<fieldset><legend>Catégories à vérifier</legend>'
         f'<div class="choices">{boxes}</div></fieldset>'
         f'<label class="check"><input type="checkbox" name="again" value="1"{" checked" if again else ""}> '
         "Revoir aussi les opérations déjà examinées (en attente, confirmées ou rejetées)</label>"
-        '<p><button class="primary">Proposer des catégories</button></p>'
+        f'<p><button class="primary"{off}>Proposer des catégories</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours, cela peut prendre quelques minutes. Gardez cette page ouverte.</p></form></details>"
     )
@@ -360,12 +363,14 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
 
     if not selected:
         return show("alert", "Choisissez au moins une catégorie à vérifier.", 400)
+    if llm.configured() and advisor.exhausted():
+        return show("alert refused", advisor.EXHAUSTED, 429)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return show("alert", "Une demande est déjà en cours.", 409)
     try:
         with closing(connect()) as conn:
             try:
-                client = llm.OpenAI() if llm.configured() else None
+                client = advisor.Metered() if llm.configured() else None
                 counts = categorize.propose(conn, client, categories=selected, again=bool(again))
             except llm.LLMError:
                 return show("alert refused", "Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
@@ -407,8 +412,8 @@ def decide(
 
 PRIVACY = (
     '<p class="alert">Vos données sont séparées de celles des autres utilisateurs. La personne qui '
-    "héberge ce site peut techniquement les lire. Les demandes au Conseiller IA en envoient une partie "
-    "à OpenAI.</p>"
+    "administre ce site peut techniquement les lire, et s’engage à ne pas le faire. Les demandes au "
+    "Conseiller IA en envoient une partie à OpenAI.</p>"
 )
 
 
@@ -424,6 +429,21 @@ def _banks_form(accounts: list[dict]) -> str:
     return f'<section class="panel stack"><h2>Mes banques</h2>{forms}</section>' if forms else ""
 
 
+def _quota_panel() -> str:
+    """For a guest: what is left this month, and asking the owner for more."""
+    email = guest_email()
+    if not email or not llm.configured():
+        return ""
+    now = quota.get(email)
+    if now.remaining is None:
+        text, form = "Vos demandes au Conseiller IA ne sont pas limitées.", ""
+    else:
+        text = f"Demandes restantes ce mois-ci : <strong>{now.remaining}</strong> sur {now.limit + now.extra}."
+        form = ('<p class="notice" role="status">Votre demande est transmise à l’administrateur.</p>' if now.asked else
+                '<form method="post" action="/profile/more"><button>Demander plus de demandes</button></form>')
+    return f'<section class="panel stack" id="advisor"><h2>Conseiller IA</h2><p>{text}</p>{form}</section>'
+
+
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
     with closing(connect()) as conn:
         margin = typed(advice.get_margin(conn))
@@ -432,7 +452,7 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
             text = service.get_profile(conn)
     body = (
         f"{notice}"
-        f"{PRIVACY if is_guest() else ''}"
+        f"{PRIVACY if is_guest() else ''}{_quota_panel()}"
         '<p class="alert">Rappel : ce profil est envoyé à OpenAI tel que vous l’écrivez (seuls les IBAN, numéros de carte '
         "masqués et adresses e-mail sont remplacés). Évitez téléphone, adresse, noms complets et tout ce que vous "
         "ne voulez pas transmettre.</p>"
@@ -467,6 +487,18 @@ def save_profile(profile: str = Form("")) -> Response:
                 "caractères affichables au maximum.</p>", 400, profile
             )
     return RedirectResponse("/profile?saved=1", status_code=303)
+
+
+@router.post("/profile/more")
+def ask_for_more() -> Response:
+    email = guest_email()
+    if email:
+        try:
+            quota.ask_more(email)
+        except quota.UnreadableQuota:
+            return _profile_page('<p class="alert refused" role="alert">Demande non transmise : '
+                                 "prévenez l’administrateur.</p>", 500)
+    return RedirectResponse("/profile#advisor", status_code=303)
 
 
 @router.post("/profile/bank")
@@ -509,6 +541,7 @@ def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
         f'<input name="account" list="accounts" maxlength="40"></label><datalist id="accounts">{suggestions}</datalist>'
         '<button class="primary">Importer</button></form>'
         f"{_csv_form(known)}"
+        f"{PRIVACY if is_guest() else ''}"
     )
     return HTMLResponse(page("Import", body, "/import"), status_code=status)
 

@@ -18,9 +18,9 @@ from .. import llm, support, taxes
 from ..store import connect
 from .french import day, euros
 from .layout import page
-from .running import PersonalLock
+from . import advisor
 
-_running = PersonalLock()
+_running = advisor.RUNNING
 CHILD_ERRORS = {
     "empty": "Indiquez un prénom.",
     "long": f"Le prénom ne peut pas dépasser {support.MAX_NAME} caractères.",
@@ -249,7 +249,7 @@ def _ask_form(year: int, instruction: str) -> str:
         "logement.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{support.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        '<p><button class="primary">Demander au Conseiller IA : pensions et autres déductions</button></p>'
+        f'{advisor.reminder()}<p><button class="primary"{advisor.disabled()}>Demander au Conseiller IA : pensions et autres déductions</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -472,18 +472,21 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
 
     if not llm.configured():
         return refused("Conseiller IA non configuré.", 400)
+    if advisor.exhausted():
+        return refused(advisor.EXHAUSTED, 429)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return refused("Une demande est déjà en cours.", 409)
     try:
         with closing(connect()) as conn:
             chosen = _year(year, support.years(conn))
             failed = "Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable (clé, modèle ou réseau à vérifier)."
+            client = advisor.Metered()  # one click, one request
             try:
-                kept = support.ask(conn, llm.OpenAI(), chosen, instruction)
+                kept = support.ask(conn, client, chosen, instruction)
             except llm.LLMError:
                 return refused(failed, 502)
             try:
-                kept += taxes.ask(conn, llm.OpenAI(), chosen, instruction)
+                kept += taxes.ask(conn, client, chosen, instruction)
             except llm.LLMError:
                 return refused(failed + " L’analyse des pensions est enregistrée, pas celle des autres déductions.", 502)
     finally:

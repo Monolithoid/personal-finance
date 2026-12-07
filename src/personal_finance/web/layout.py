@@ -7,6 +7,7 @@ import re
 from html import escape
 from pathlib import Path
 
+from .. import guests, quota
 from ..store import is_owner
 
 # Changes with any static file: a browser must not dress a new page in an old stylesheet.
@@ -26,7 +27,10 @@ STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</di
 
 def _nav(current: str) -> str:
     mark = ' aria-current="page"'
-    shown = LINKS + ((("/admin", "Administration"),) if is_owner() else ())
+    shown = LINKS
+    if is_owner():
+        waiting = sum(quota.get(email).asked for email in guests.list_guests())
+        shown += (("/admin", f"Administration ({waiting})" if waiting else "Administration"),)
     links = "".join(
         f'<a href="{path}"{mark if path == current else ""}>{name}</a>' for path, name in shown
     )
