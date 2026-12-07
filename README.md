@@ -102,7 +102,9 @@ The site is in French (code and documentation stay in English).
   child and per calendar year, to carry over by hand to the tax return; nothing is filed. The page
   recalls which boxes of form 2042 apply a priori (6GU, 6EL, 6EM). Operations that look like one
   already tied, or that hold the word "pension", are suggested, and a label search finds others
-  (spaces count: "PA " does not find "PAIEMENT"). Each child's operations fold and unfold.
+  (spaces count: "PA " does not find "PAIEMENT"). Each child's operations fold and unfold. The
+  year can be downloaded as a CSV file (children, totals per box, operations, comments of the AI
+  advisor, pending proposals marked as not counted).
   On request, with an optional instruction, the AI advisor looks through the year for forgotten ones
   and says which box seems to apply to each child (a hint to check): it receives the children's first
   names and birth dates, the year's operations not yet tied (dated, digits and references masked, the largest 300),

@@ -78,26 +78,44 @@ def majority(birth_date: str) -> str:
         return date(born.year + 18, 3, 1).isoformat()
 
 
-def box_totals(people: list[Child]) -> dict[str, int]:
-    """Confirmed cents per box. A birth date splits them at the 18th birthday (minor: 6GU; adults,
-    the oldest first: 6EL, 6EM, then "autres"); without one, the box of the LLM is used. A child
-    the LLM sees with nothing to deduct is left out."""
-    counted = [c for c in people if c.box != NO_BOX]
-    totals: dict[str, int] = {}
-
-    def add(box: str, cents: int) -> None:
-        if cents:
-            totals[box] = totals.get(box, 0) + cents
-
-    for c in counted:
-        if c.birth_date:
-            add("6GU", c.total_cents - c.adult_cents)
-        elif c.box in BOXES[:3]:
-            add(c.box, c.total_cents)
-    adults = sorted((c for c in counted if c.adult_cents), key=lambda c: (c.birth_date, c.id))
-    taken = [box for box in ("6EL", "6EM") if box not in totals]  # not those a child without a date holds
+def box_plan(people: list[Child]) -> dict[int, tuple[str | None, str | None]]:
+    """Per child, the box of what was paid before and from the 18th birthday. With a birth date:
+    6GU, then (adults, the oldest first) 6EL, 6EM, "autres"; without one, the box of the LLM for
+    both. NO_BOX when the LLM sees nothing to deduct, None when nothing tells."""
+    plan: dict[int, tuple[str | None, str | None]] = {}
+    for c in people:
+        if c.box == NO_BOX:
+            plan[c.id] = (NO_BOX, NO_BOX)
+        elif c.birth_date:
+            plan[c.id] = ("6GU", None)
+        else:
+            said = c.box if c.box in BOXES[:3] else None
+            plan[c.id] = (said, said)
+    held = {plan[c.id][0] for c in people if not c.birth_date and c.total_cents}
+    free = [box for box in ("6EL", "6EM") if box not in held]  # not those a child without a date holds
+    adults = sorted(
+        (c for c in people
+         if c.box != NO_BOX and c.majority and any(i.date >= c.majority for i in c.items + c.proposed)),
+        key=lambda c: (not c.adult_cents, c.birth_date, c.id),  # a proposal never moves a confirmed amount
+    )
     for n, c in enumerate(adults):
-        add(taken[n] if n < len(taken) else "autres", c.adult_cents)
+        plan[c.id] = ("6GU", free[n] if n < len(free) else "autres")
+    return plan
+
+
+def box_of(plan: dict[int, tuple[str | None, str | None]], child: Child, day: str) -> str | None:
+    return plan[child.id][1 if child.majority and day >= child.majority else 0]
+
+
+def box_totals(people: list[Child]) -> dict[str, int]:
+    """Confirmed cents per box; what has no box, or nothing to deduct, is left out."""
+    plan = box_plan(people)
+    totals: dict[str, int] = {}
+    for c in people:
+        for item in c.items:
+            box = box_of(plan, c, item.date)
+            if box and box != NO_BOX:
+                totals[box] = totals.get(box, 0) + item.cents
     return totals
 
 
