@@ -157,6 +157,49 @@ def _candidates(conn, people: list[support.Child], year: int, query: str) -> str
     return f'<section class="panel"><h2>{title}</h2>{note}{search}{table}</section>'
 
 
+def _received_rows(rows, year: int, buttons: list[tuple[str, str]]) -> str:
+    def line(r) -> str:
+        reason = f'<br><small>{escape(r["reason"])}</small>' if r["status"] == support.PROPOSED and r["reason"] else ""
+        choices = "".join(f'<button name="do" value="{do}">{text}</button> ' for do, text in buttons)
+        return (f'<tr><td class="nowrap">{escape(day(r["date"]))}</td><td>{escape(r["label"])}{reason}</td>'
+                f'<td class="amount">{euros(r["amount_cents"])}</td>'
+                f'<td><form method="post" action="/support/received">{_hidden(year)}'
+                f'<input type="hidden" name="tx" value="{r["id"]}">{choices}</form></td></tr>')
+
+    return _table("".join(line(r) for r in rows))
+
+
+def _received(conn, year: int, query: str) -> str:
+    """Child support paid to the person signed in: what they keep, and where to report it."""
+    kept = support.received(conn, year)
+    others = support.received_candidates(conn, year, query)
+    proposed = support.received(conn, year, support.PROPOSED)
+    waiting = ""
+    if proposed:
+        waiting = (f'<section class="panel"><h3>Propositions du Conseiller IA ({len(proposed)})</h3>'
+                   '<p class="muted">Pas comptées tant que vous ne les retenez pas.</p>'
+                   f'{_received_rows(proposed, year, [("keep", "Retenir"), ("reject", "Écarter")])}</section>')
+    total = sum(r["amount_cents"] for r in kept)
+    listed = _received_rows(kept, year, [("drop", "Retirer")]) if kept else '<p class="muted">Aucune retenue.</p>'
+    found = (_received_rows(others, year, [("keep", "C’est une pension")]) if others
+             else '<p class="muted">Aucune opération. Cherchez par le nom de la personne qui verse.</p>')
+    return (
+        '<h2 id="received">Pensions alimentaires reçues</h2>'
+        f'<section class="panel"><p>Total {year} repéré sur vos comptes : <strong>{euros(total)}</strong></p>'
+        "<ul><li>Vous faites votre propre déclaration : case <strong>1AO</strong>.</li>"
+        "<li>Vous êtes rattaché au foyer d’un parent : c’est ce parent qui la déclare (1CO ou 1DO si elle vous est "
+        "versée directement, 1AO ou 1BO si elle lui est versée).</li></ul>"
+        '<p class="muted">Le montant à déclarer est celui que la personne qui verse déduit : demandez-le-lui. Il peut '
+        "comprendre des dépenses payées directement pour vous, absentes de vos comptes, et il est plafonné pour un "
+        "enfant majeur. Il n’est jamais prérempli ; l’abattement de 10 % est appliqué automatiquement.</p>"
+        f"{listed}</section>{waiting}"
+        '<section class="panel"><h3>Ajouter une pension reçue</h3>'
+        f'<form class="run" method="get" action="/support#received"><input type="hidden" name="year" value="{year}">'
+        f'<label>Chercher dans les libellés <input name="r" value="{escape(query)}" maxlength="60"></label> '
+        f"<button>Chercher</button></form>{found}</section>"
+    )
+
+
 def _boxes_panel(people: list[support.Child], year: int) -> str:
     totals = support.box_totals(people)
     summed = ""
@@ -243,8 +286,8 @@ def _ask_form(year: int, instruction: str) -> str:
         '<form class="panel run" method="post" action="/support/ask" data-wait>'
         f'<input type="hidden" name="year" value="{year}">'
         f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms et dates de naissance des '
-        "enfants, vos dépenses de l’année (libellés aux chiffres et références masqués, dates, montants, les plus "
-        "grosses d’abord), les opérations déjà rattachées aux enfants, votre profil et la consigne. Il propose, vous "
+        "enfants, vos dépenses et vos rentrées de l’année (libellés aux chiffres et références masqués, dates, montants, "
+        "les plus grosses d’abord), les pensions déjà rattachées ou retenues, votre profil et la consigne. Il propose, vous "
         "décidez. Précisez votre situation dans « Mon profil » ou la consigne : garde des enfants, emploi, "
         "logement.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
@@ -293,7 +336,7 @@ def _box_name(box: str | None) -> str:
             "autres": "autres enfants majeurs (voir la notice)"}.get(box, box)
 
 
-def _csv(people: list[support.Child], year: int, summary: str, found: list[taxes.Lead]) -> str:
+def _csv(people: list[support.Child], year: int, summary: str, found: list[taxes.Lead], got: list) -> str:
     """For a French spreadsheet: semicolons, decimal commas. Child support (children, boxes, operations),
     then the other leads."""
     out = io.StringIO()
@@ -331,11 +374,17 @@ def _csv(people: list[support.Child], year: int, summary: str, found: list[taxes
             for i in items:
                 write([LEAD_NAMES[lead.kind][0], day(i.date), _cell(i.label), _cell(i.account), _decimal(i.cents),
                        taxes.KINDS[lead.kind].box, state])
+    write([])
+    write(["Pensions alimentaires reçues", "Case 1AO sur votre propre déclaration",
+           _decimal(sum(r["amount_cents"] for r in got))])
+    write(["Date", "Opération", "Compte", "Montant"])
+    for r in got:
+        write([day(r["date"]), _cell(r["label"]), _cell(r["account"]), _decimal(r["amount_cents"])])
     return "\ufeff" + out.getvalue()  # the mark tells Excel the file is UTF-8
 
 
 def _page(year: str | int | None = None, query: str = "", notice: str = "", status: int = 200,
-          instruction: str = "", opened: str = "") -> HTMLResponse:
+          instruction: str = "", opened: str = "", received_query: str = "") -> HTMLResponse:
     query = query[:60] if query.strip() else ""
     with closing(connect()) as conn:
         known = support.years(conn)
@@ -349,6 +398,7 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
                     tied.setdefault(item.transaction_id, set()).add(child.id)
             sections += "".join(_child_panel(c, people, tied, chosen, query, str(c.id) == opened) for c in people)
             sections += _candidates(conn, people, chosen, query)
+        sections += _received(conn, chosen, received_query[:60] if received_query.strip() else "")
         sections += _leads_section(taxes.summary(conn, chosen), taxes.leads(conn, chosen), chosen, query)
     choices = "".join(
         f'<option value="{y}"{" selected" if y == chosen else ""}>{y}</option>' for y in (known or [chosen])
@@ -385,15 +435,26 @@ def _refused(text: str, year: str, query: str, status: int = 400) -> HTMLRespons
 
 
 @router.get("/support", response_class=HTMLResponse)
-def show(year: str = "", q: str = "", opened: str = Query("", alias="open")) -> HTMLResponse:
-    return _page(year, q, opened=opened)
+def show(year: str = "", q: str = "", r: str = "", opened: str = Query("", alias="open")) -> HTMLResponse:
+    return _page(year, q, opened=opened, received_query=r)
+
+
+@router.post("/support/received")
+def decide_received(tx: int = Form(0), do: str = Form(""), year: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        if do == "drop":
+            support.drop_received(conn, tx)
+        elif do not in ("keep", "reject") or not (support.keep_received if do == "keep" else support.reject_received)(conn, tx):
+            return _refused("Cette opération n’existe plus.", year, "")
+    return RedirectResponse("/support?" + urlencode({"year": year}) + "#received", status_code=303)
 
 
 @router.get("/support/export.csv")
 def export(year: str = "") -> Response:
     with closing(connect()) as conn:
         chosen = _year(year, support.years(conn))
-        content = _csv(support.recap(conn, chosen), chosen, taxes.summary(conn, chosen), taxes.leads(conn, chosen))
+        content = _csv(support.recap(conn, chosen), chosen, taxes.summary(conn, chosen), taxes.leads(conn, chosen),
+                       support.received(conn, chosen))
     return Response(content, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="impots-{chosen}.csv"'})
 
@@ -489,6 +550,10 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
                 kept += taxes.ask(conn, client, chosen, instruction)
             except llm.LLMError:
                 return refused(failed + " L’analyse des pensions est enregistrée, pas celle des autres déductions.", 502)
+            try:
+                kept += support.ask_received(conn, client, chosen, instruction)
+            except llm.LLMError:
+                return refused(failed + " Le reste est enregistré, pas la recherche des pensions reçues.", 502)
     finally:
         _running.release()
     text = f"{kept} opération(s) proposée(s), à examiner." if kept else "Aucune nouvelle opération proposée."
