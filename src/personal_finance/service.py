@@ -188,8 +188,8 @@ def _filters(
     elif category:
         sql += " AND t.category = ?"
         args.append(category)
-    if text:
-        sql += " AND t.label LIKE ? ESCAPE '!'"
+    if text:  # spaces count: padded, so that "PA " also finds a label ending in PA
+        sql += " AND ' ' || t.label || ' ' LIKE ? ESCAPE '!'"
         escaped = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
         args.append(f"%{escaped}%")
     return sql, args

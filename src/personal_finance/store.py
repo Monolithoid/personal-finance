@@ -69,8 +69,9 @@ CREATE TABLE IF NOT EXISTS proposals (      -- categories waiting for the owner'
     turn           INTEGER NOT NULL DEFAULT 0   -- order of the answers, to review the oldest first
 );
 CREATE TABLE IF NOT EXISTS children (       -- those the owner pays support for
-    id   INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    birth_date TEXT                       -- 'YYYY-MM-DD', optional
 );
 CREATE TABLE IF NOT EXISTS support (        -- an operation tied to a child (shared: one row per child)
     transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
@@ -128,7 +129,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     """Bring a database of an earlier version up to date."""
 
     def outdated() -> bool:
-        return "accepted_from" not in _columns(conn, "transactions") or "turn" not in _columns(conn, "proposals")
+        return (
+            "accepted_from" not in _columns(conn, "transactions")
+            or "turn" not in _columns(conn, "proposals")
+            or "birth_date" not in _columns(conn, "children")
+        )
 
     if not outdated():
         return
@@ -143,3 +148,5 @@ def _migrate(conn: sqlite3.Connection) -> None:
             )
         if "turn" not in _columns(conn, "proposals"):
             conn.execute("ALTER TABLE proposals ADD COLUMN turn INTEGER NOT NULL DEFAULT 0")
+        if "birth_date" not in _columns(conn, "children"):
+            conn.execute("ALTER TABLE children ADD COLUMN birth_date TEXT")

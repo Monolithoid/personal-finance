@@ -96,14 +96,16 @@ The site is in French (code and documentation stay in English).
   names so that the AI advisor picks what it is about; for that, totals per week and per month computed
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
-- **Impôts**, for now child support (pensions alimentaires): list your children, tie each operation
+- **Impôts**, for now child support (pensions alimentaires): list your children (with their birth
+  date to tell minors from adults: amounts are then split per box at the 18th birthday), tie each operation
   to the children it concerns (tick them; the amount is split equally) and read the total paid per
   child and per calendar year, to carry over by hand to the tax return; nothing is filed. The page
   recalls which boxes of form 2042 apply a priori (6GU, 6EL, 6EM). Operations that look like one
-  already tied, or that hold the word "pension", are suggested, and a label search finds others.
+  already tied, or that hold the word "pension", are suggested, and a label search finds others
+  (spaces count: "PA " does not find "PAIEMENT"). Each child's operations fold and unfold.
   On request, with an optional instruction, the AI advisor looks through the year for forgotten ones
   and says which box seems to apply to each child (a hint to check): it receives the children's first
-  names, the year's operations not yet tied (dated, digits and references masked, the largest 300),
+  names and birth dates, the year's operations not yet tied (dated, digits and references masked, the largest 300),
   those already tied, your profile and the instruction. Its proposals are not counted until you
   accept them; a rejected one is not proposed again.
 - **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
