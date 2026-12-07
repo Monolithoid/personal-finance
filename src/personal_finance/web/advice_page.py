@@ -16,9 +16,9 @@ from ..store import connect
 from .categories import Palette
 from .french import euros, month
 from .layout import page
-from .running import PersonalLock
+from . import advisor
 
-_running = PersonalLock()
+_running = advisor.RUNNING
 
 router = APIRouter()
 
@@ -93,7 +93,7 @@ def _review(months: list[dict], focus: str) -> str:
         f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
         '<label>Consigne (facultative) <textarea name="focus" rows="2" '
         f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(focus)}</textarea></label>'
-        '<p><button class="primary">Me conseiller</button></p>'
+        f'{advisor.reminder()}<p><button class="primary"{advisor.disabled()}>Me conseiller</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -107,13 +107,14 @@ def _question(price: str, monthly: str, instruction: str) -> str:
             '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
             f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
         )
-    button = '<button class="primary" formaction="/advice/ask">Demander conseil au Conseiller IA</button>' if llm.configured() else ""
+    button = (f'<button class="primary" formaction="/advice/ask"{advisor.disabled()}>Demander conseil au Conseiller IA</button>'
+              if llm.configured() else "")
     return (
         f'<form class="panel run" method="post" action="/advice"{" data-wait" if llm.configured() else ""}><h2>Une question</h2>'
         f'<label>Prix d’un achat envisagé (€) <input name="price" inputmode="decimal" value="{escape(price)}"></label>'
         '<label>Prix mensuel d’un abonnement envisagé (€) '
         f'<input name="monthly" inputmode="decimal" value="{escape(monthly)}"></label>'
-        f"{ai}<p><button>Calculer</button> {button}</p>"
+        f"{ai}{advisor.reminder() if llm.configured() else ''}<p><button>Calculer</button> {button}</p>"
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -214,12 +215,14 @@ def ask(
         return _page(**kept)  # says which is wrong, sends nothing
     if not llm.configured():
         return _refused("Conseiller IA non configuré.", **kept)
+    if advisor.exhausted():
+        return _refused(advisor.EXHAUSTED, 429, **kept)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return _refused("Une demande est déjà en cours.", 409, **kept)
     try:
         with closing(connect()) as conn:
             try:
-                count = advice.ask(conn, llm.OpenAI(), instruction or focus, cents, per_month)
+                count = advice.ask(conn, advisor.Metered(), instruction or focus, cents, per_month)
             except llm.LLMError:
                 return _refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                 "(clé, modèle ou réseau à vérifier).", 502, **kept)

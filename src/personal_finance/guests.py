@@ -7,11 +7,11 @@ backup must not let a removed guest back in.
 from __future__ import annotations
 
 import json
-import os
 import re
-import secrets
+import shutil
 
-from .store import root_dir
+from . import quota
+from .store import GUESTS, root_dir, write_private
 
 FILE = "guests.json"
 MAX_GUESTS = 20
@@ -49,13 +49,7 @@ def list_guests() -> list[str]:
 
 
 def _save(emails: set[str]) -> None:
-    folder = root_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temporary = folder / f"{FILE}.{secrets.token_hex(4)}"
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-        json.dump(sorted(emails), file)
-    os.replace(temporary, folder / FILE)
+    write_private(root_dir() / FILE, json.dumps(sorted(emails)))
 
 
 def add_guest(email: str) -> None:
@@ -71,3 +65,19 @@ def add_guest(email: str) -> None:
 def remove_guest(email: str) -> None:
     """Close the access. The data folder of the guest is kept."""
     _save(_read() - {email.strip().lower()})
+
+
+def delete_account(email: str) -> None:
+    """Erase everything a guest has here (ledger, profile, copies, counters), then close
+    the access. If erasing fails, the guest stays listed and can try again."""
+    if email not in _read():
+        raise ValueError("not a guest")  # also keeps the path below to a listed address
+    try:
+        shutil.rmtree(root_dir() / GUESTS / email)
+    except FileNotFoundError:
+        pass  # nothing was ever stored
+    try:
+        quota.forget(email)
+    except quota.UnreadableQuota:
+        pass  # nothing can be read from it either
+    remove_guest(email)

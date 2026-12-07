@@ -73,7 +73,12 @@ The owner adds the Google addresses of guests on the **Administration** page, wh
 opens the folder of the person who signed in. Removing an address closes its access at once;
 delete its folder to erase its data. Nothing is encrypted: whoever runs the server can read
 every ledger, so tell your guests. The AI advisor is open to everyone, on the same `LLM_API_KEY`
-(one bill; consider a spending limit at the provider). The command line works on the owner's data.
+(one bill; consider a spending limit at the provider). Each guest has 10 requests per calendar month
+(one click on an advisor button, counted once an answer arrives), shown beside the buttons and in
+**Mon profil**, where more can be asked. On **Administration** the owner adds requests for the month,
+changes or lifts a guest's monthly limit (kept in `quota.json`). The owner has no limit.
+A guest can delete their account from **Mon profil**: their folder and counters are erased and their
+address removed (copies made outside the site, by them or by the host, are not). The command line works on the owner's data.
 
 ## Pages
 

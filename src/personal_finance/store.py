@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -134,6 +135,21 @@ def is_owner() -> bool:
 
 def is_guest() -> bool:
     return (_scope.get() or "").startswith(f"{GUESTS}/")
+
+
+def guest_email() -> str | None:
+    """The guest being served; None for the owner or the command line."""
+    return (_scope.get() or "").removeprefix(f"{GUESTS}/") if is_guest() else None
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace a file at once, readable by its owner only."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{secrets.token_hex(4)}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
+    os.replace(temporary, path)
 
 
 def data_dir() -> Path:

@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from personal_finance import guests, service
+from personal_finance import guests, quota, service
 from personal_finance.store import NOBODY, connect, scoped
 from personal_finance.web import auth, pages
 from personal_finance.web.app import app
@@ -110,8 +110,8 @@ def test_one_person_asking_the_advisor_does_not_block_another():
 
 
 def test_only_guests_are_warned_about_the_host():
-    assert "héberge" in client(GUEST).get("/").text
-    assert "héberge" not in client(OWNER).get("/").text
+    assert "administre ce site" in client(GUEST).get("/").text
+    assert "administre ce site" not in client(OWNER).get("/").text
 
 
 def statement(balance="250.10", on="20260115", org="Banque Exemple"):
@@ -182,3 +182,41 @@ def test_an_unreadable_guest_list_is_not_overwritten(data, content):
         r = owner.post(path, data={"email": "new@gmail.com"})
         assert r.status_code == 500 and "illisible" in r.text
     assert (data / "guests.json").read_text() == content
+
+
+def delete(c, confirm):
+    return c.post("/profile/delete", data={"confirm": confirm})
+
+
+def test_a_guest_deletes_their_account_and_nothing_else(data):
+    for email in (OWNER, GUEST, OTHER):
+        upload(client(email))
+    quota.set_limit(GUEST, 3)
+    quota.set_limit(OTHER, 4)
+    guest = client(GUEST)
+    assert "Supprimer mon compte" in guest.get("/profile").text
+    r = delete(guest, " Guest@gmail.com ")
+    assert r.status_code == 303 and r.headers["location"] == "/signin?deleted=1"
+    assert "__Host-session" in r.headers["set-cookie"]
+    assert not (data / "users" / GUEST).exists()
+    assert guests.list_guests() == [OTHER] and GUEST not in (data / "quota.json").read_text()
+    assert client(GUEST).get("/").status_code == 303
+    assert not (data / "users" / GUEST).exists()
+    assert count(data) == count(data / "users" / OTHER) == len(synth.CHECKING_OFX)
+    assert quota.get(OTHER).limit == 4
+
+
+@pytest.mark.parametrize("confirm", ["", "SUPPRIMER", OTHER])
+def test_a_wrong_confirmation_deletes_nothing(data, confirm):
+    guest = client(GUEST)
+    upload(guest)
+    assert delete(guest, confirm).status_code == 400
+    assert count(data / "users" / GUEST) == len(synth.CHECKING_OFX) and GUEST in guests.list_guests()
+
+
+def test_the_owner_account_cannot_be_deleted(data):
+    owner = client(OWNER)
+    upload(owner)
+    assert "Supprimer mon compte" not in owner.get("/profile").text
+    assert delete(owner, OWNER).status_code == 403
+    assert count(data) == len(synth.CHECKING_OFX)
