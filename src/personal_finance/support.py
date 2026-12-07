@@ -180,7 +180,7 @@ def remove_child(conn: sqlite3.Connection, child_id: int) -> str | None:
 
 def years(conn: sqlite3.Connection) -> list[int]:
     rows = conn.execute(
-        "SELECT DISTINCT substr(date, 1, 4) AS y FROM transactions WHERE amount_cents < 0 ORDER BY y DESC"
+        "SELECT DISTINCT substr(date, 1, 4) AS y FROM transactions ORDER BY y DESC"
     ).fetchall()
     return [int(r["y"]) for r in rows]
 
@@ -292,6 +292,54 @@ def candidates(conn: sqlite3.Connection, year: int, query: str = "") -> list[sql
             if label_key({"label": r["label"], "amount_cents": -1}) in known or any(w in r["label"].upper() for w in WORDS)
         ]
     return found[:MAX_SHOWN]
+
+
+def _credits(conn: sqlite3.Connection, year: int, kept: bool) -> list[sqlite3.Row]:
+    return conn.execute(
+        f"""SELECT t.id, t.date, t.label, t.amount_cents, a.label AS account
+            FROM transactions t JOIN accounts a ON a.id = t.account_id
+            WHERE t.amount_cents > 0 AND t.is_internal = 0 AND substr(t.date, 1, 4) = ?
+              AND {'' if kept else 'NOT '}EXISTS (SELECT 1 FROM received_support r WHERE r.transaction_id = t.id)
+            ORDER BY t.date, t.id""",
+        (str(year),),
+    ).fetchall()
+
+
+def received(conn: sqlite3.Connection, year: int) -> list[sqlite3.Row]:
+    """The credits of the year the owner says are child support paid to them."""
+    return _credits(conn, year, True)
+
+
+def received_candidates(conn: sqlite3.Connection, year: int, query: str = "") -> list[sqlite3.Row]:
+    """Other credits of the year: those holding `query`, or without it those that read like
+    one already kept (any year) or hold a support word."""
+    rows = _credits(conn, year, False)
+    if query.strip():
+        return [r for r in rows if query.upper() in f" {r['label']} ".upper()][:MAX_SHOWN]
+    known = {
+        label_key({"label": r["label"], "amount_cents": 1})
+        for r in conn.execute("SELECT t.label FROM received_support r JOIN transactions t ON t.id = r.transaction_id")
+    }
+    return [
+        r for r in rows
+        if label_key({"label": r["label"], "amount_cents": 1}) in known or any(w in r["label"].upper() for w in WORDS)
+    ][:MAX_SHOWN]
+
+
+def keep_received(conn: sqlite3.Connection, transaction_id: int) -> bool:
+    """False if this is not a credit that can be support."""
+    if not conn.execute(
+        "SELECT 1 FROM transactions WHERE id = ? AND amount_cents > 0 AND is_internal = 0", (transaction_id,)
+    ).fetchone():
+        return False
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO received_support (transaction_id) VALUES (?)", (transaction_id,))
+    return True
+
+
+def drop_received(conn: sqlite3.Connection, transaction_id: int) -> None:
+    with conn:
+        conn.execute("DELETE FROM received_support WHERE transaction_id = ?", (transaction_id,))
 
 
 def _text(value: object, limit: int) -> str:

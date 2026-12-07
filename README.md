@@ -111,7 +111,9 @@ The site is in French (code and documentation stay in English).
   names so that the AI advisor picks what it is about; for that, totals per week and per month computed
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
-- **Impôts**. Child support (pensions alimentaires): list your children (with their birth
+- **Impôts**. Child support **received**: keep the credits that are support (suggested from their
+  label, or found by a search), read the total per year and where to report it (1AO on one's own
+  return). Child support **paid**: list your children (with their birth
   date to tell minors from adults: amounts are then split per box at the 18th birthday), tie each operation
   to the children it concerns (tick them; the amount is split equally) and read the total paid per
   child and per calendar year, to carry over by hand to the tax return; nothing is filed. The page
