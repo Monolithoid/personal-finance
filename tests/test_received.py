@@ -1,9 +1,11 @@
 """Child support paid to the person signed in."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
-from personal_finance import support
+from personal_finance import llm, support
 from personal_finance.store import connect
 from personal_finance.web import auth
 from personal_finance.web.app import app
@@ -56,3 +58,29 @@ def test_a_debit_or_an_unknown_operation_is_not_support_received(client):
     assert decide(client, ids()["R4"]).status_code == 400
     assert decide(client, 999999).status_code == 400
     assert support.received(connect(), 2025) == []
+
+
+def test_the_advisor_proposes_and_nothing_counts_until_kept(client, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "invented")
+    sent = {}
+
+    def ask(self, system, user, name, schema):
+        sent[name] = user
+        if name != "received":
+            return {key: ("" if rule.get("type") == "string" else []) for key, rule in schema["properties"].items()}
+        found = [{"id": o["id"], "reason": "même expéditeur"} for o in json.loads(user)["operations"] if "PENSION" in o["label"]]
+        return {"proposals": found + found + [{"id": 99, "reason": "inconnue"}]}
+
+    monkeypatch.setattr(llm.OpenAI, "ask", ask)
+    assert "2 opération(s)" in client.post("/support/ask", data={"year": "2025"}).text
+    assert "CHAT" not in sent["received"]  # a debit is not sent
+    assert support.received(connect(), 2025) == []
+    proposed = [r["id"] for r in support.received(connect(), 2025, support.PROPOSED)]
+    assert len(proposed) == 2
+    assert "même expéditeur" in client.get("/support?year=2025").text
+    decide(client, proposed[0])
+    decide(client, proposed[1], "reject")
+    client.post("/support/ask", data={"year": "2025"})
+    assert [r["id"] for r in support.received(connect(), 2025)] == [proposed[0]]
+    assert support.received(connect(), 2025, support.PROPOSED) == []  # dismissed: not proposed again
+    assert [r["id"] for r in support.received_candidates(connect(), 2025, "FEVRIER")] == [proposed[1]]

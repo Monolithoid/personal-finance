@@ -98,8 +98,10 @@ CREATE TABLE IF NOT EXISTS support (        -- an operation tied to a child (sha
     reason         TEXT,                    -- of the LLM
     PRIMARY KEY (transaction_id, child_id)
 );
-CREATE TABLE IF NOT EXISTS received_support (  -- a credit the owner says is child support they received
-    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS received_support (  -- a credit that is, or may be, child support the owner received
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    status         TEXT NOT NULL CHECK (status IN ('confirmed', 'proposed', 'rejected')),
+    reason         TEXT                     -- of the LLM
 );
 CREATE TABLE IF NOT EXISTS child_boxes (    -- tax return box the LLM saw for a child and a year
     child_id INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,

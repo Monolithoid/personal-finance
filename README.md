@@ -112,7 +112,9 @@ The site is in French (code and documentation stay in English).
   here and the latest 80 operations, dated, are sent as well. Targets are yours
   to type, adopt or dismiss, and are compared with the latest month imported.
 - **Impôts**. Child support **received**: keep the credits that are support (suggested from their
-  label, or found by a search), read the total per year and where to report it (1AO on one's own
+  label or by the AI advisor, with the button of the page, or found by a search; it receives the year's
+  credits not yet decided, dated and with digits masked, those already kept, your profile and the
+  instruction), read the total per year and where to report it (1AO on one's own
   return). Child support **paid**: list your children (with their birth
   date to tell minors from adults: amounts are then split per box at the 18th birthday), tie each operation
   to the children it concerns (tick them; the amount is split equally) and read the total paid per
