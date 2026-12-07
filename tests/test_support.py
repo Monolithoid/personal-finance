@@ -38,10 +38,10 @@ def test_only_confirmed_operations_are_added_up(conn, tmp_path):
     kids = two_children(conn)
     transfers = ids(conn, "VIR VERS A EXEMPLE")  # 12/2025, 01, 02 and 03/2026
     for tx in transfers[:3]:
-        assert support.assign(conn, tx, kids["Alice"])
-    assert not support.assign(conn, 999, kids["Alice"]) and not support.assign(conn, transfers[0], 999)
+        assert support.assign(conn, tx, [kids["Alice"]])
+    assert not support.assign(conn, 999, [kids["Alice"]]) and not support.assign(conn, transfers[0], [999])
     income = conn.execute("SELECT id FROM transactions WHERE amount_cents > 0").fetchone()
-    assert income is None or not support.assign(conn, income["id"], kids["Alice"])
+    assert income is None or not support.assign(conn, income["id"], [kids["Alice"]])
     recap = {c.name: c for c in support.recap(conn, 2026)}
     assert recap["Alice"].total_cents == 20000 and len(recap["Alice"].items) == 2  # the 2025 one is another year
     assert support.recap(conn, 2025)[0].total_cents == 10000
@@ -54,16 +54,24 @@ def test_a_shared_operation_is_split_without_losing_a_cent(conn, tmp_path):
     load(conn, tmp_path, SUPPORT)
     kids = two_children(conn)
     odd = ids(conn, "VIR VERS A EXEMPLE")[3]  # -100,01
-    assert support.assign(conn, odd, None)
+    assert not support.assign(conn, odd, []) and support.assign(conn, odd, kids.values())
     shares = sorted(c.total_cents for c in support.recap(conn, 2026) if c.items)
     assert sum(shares) == 10001 and len(shares) == 3 and shares[-1] - shares[0] <= 1
+
+
+def test_only_the_ticked_children_share(conn, tmp_path):
+    load(conn, tmp_path, SUPPORT)
+    kids = two_children(conn)
+    odd = ids(conn, "VIR VERS A EXEMPLE")[3]
+    assert support.assign(conn, odd, [kids["Bob"], kids["Alice"]])
+    assert {c.name: c.total_cents for c in support.recap(conn, 2026)} == {"Alice": 5001, "Bob": 5000, "alice": 0}
 
 
 def test_candidates(conn, tmp_path):
     load(conn, tmp_path, SUPPORT)
     kids = two_children(conn)
     assert [r["label"] for r in support.candidates(conn, 2026)] == ["VIR PENSION ENFANT EXEMPLE"]  # a support word
-    support.assign(conn, ids(conn, "VIR VERS A EXEMPLE")[2], kids["Bob"])  # 05/02
+    support.assign(conn, ids(conn, "VIR VERS A EXEMPLE")[2], [kids["Bob"]])  # 05/02
     found = support.candidates(conn, 2026)  # now the other transfers of the payee look alike
     assert [r["date"] for r in found] == ["2026-01-05", "2026-03-06", "2026-04-07"]
     assert [r["label"] for r in support.candidates(conn, 2026, "commerce")] == ["COMMERCE EXEMPLE"]
@@ -72,30 +80,33 @@ def test_candidates(conn, tmp_path):
 class Fake:
     """Proposes, by date, the operations of the answer: numbers in a request depend on what is undecided."""
 
-    def __init__(self, proposals):
+    def __init__(self, proposals, boxes=()):
         self.proposals = proposals
+        self.boxes = list(boxes)
 
     def ask(self, system, user, name, schema):
         self.sent = json.loads(user)
         self.schema = schema
         number = {o["date"]: o["id"] for o in self.sent["operations"]}
-        return {"proposals": [{**p, "id": number.get(p["id"], 99) if isinstance(p["id"], str) else p["id"]} for p in self.proposals]}
+        return {"proposals": [{**p, "id": number.get(p["id"], 99) if isinstance(p["id"], str) else p["id"]} for p in self.proposals],
+                "boxes": self.boxes}
 
 
 def test_the_llm_proposes_and_the_owner_decides(conn, tmp_path):
     load(conn, tmp_path, SUPPORT)
     kids = two_children(conn)
     transfers = ids(conn, "VIR VERS A EXEMPLE")
-    support.assign(conn, transfers[2], kids["Alice"])
+    support.assign(conn, transfers[2], [kids["Alice"]])
     fake = Fake([])
     support.ask(conn, fake, 2026)
-    assert fake.schema["properties"]["proposals"]["items"]["properties"]["child"]["enum"] == ["Alice", "Bob", "alice", "tous"]
+    items = fake.schema["properties"]["proposals"]["items"]["properties"]
+    assert items["children"]["items"]["enum"] == ["Alice", "Bob", "alice"]
     sent = fake.sent["operations"]
     assert len(sent) == 4 and all(not any(c.isdigit() for c in o["label"]) for o in sent)
-    assert fake.sent["confirmed"] == [{"child": "Alice", "date": "2026-02-05", "label": "VIR VERS A EXEMPLE", "amount": -100.0}]
+    assert fake.sent["confirmed"] == [{"children": ["Alice"], "date": "2026-02-05", "label": "VIR VERS A EXEMPLE", "amount": -100.0}]
     march = "2026-03-06"
-    answer = [{"id": march, "child": "Alice", "reason": "<même bénéficiaire>"}, {"id": march, "child": "Bob", "reason": "x"},
-              {"id": 99, "child": "Alice", "reason": "x"}, {"id": 0, "child": "Zoé", "reason": "x"}]
+    answer = [{"id": march, "children": ["Alice"], "reason": "<même bénéficiaire>"}, {"id": march, "children": ["Bob"], "reason": "x"},
+              {"id": 99, "children": ["Alice"], "reason": "x"}, {"id": 0, "children": ["Alice", "Zoé"], "reason": "x"}]
     assert support.ask(conn, Fake(answer), 2026) == 1
     alice = next(c for c in support.recap(conn, 2026) if c.name == "Alice")
     assert alice.total_cents == 10000 and [i.cents for i in alice.proposed] == [10001]  # proposals are not counted
@@ -108,9 +119,31 @@ def test_the_llm_proposes_and_the_owner_decides(conn, tmp_path):
     assert not next(c for c in support.recap(conn, 2026) if c.name == "Alice").proposed
 
 
+def test_the_owner_may_correct_whom_a_proposal_concerns(conn, tmp_path):
+    load(conn, tmp_path, SUPPORT)
+    kids = two_children(conn)
+    answer = [{"id": "2026-03-06", "children": ["Alice", "Bob"], "reason": "x"}]
+    assert support.ask(conn, Fake(answer), 2026) == 1
+    tx = ids(conn, "VIR VERS A EXEMPLE")[3]
+    assert not support.decide(conn, tx, True, []) and support.decide(conn, tx, True, [kids["Bob"]])
+    assert {c.name: c.total_cents for c in support.recap(conn, 2026)}["Bob"] == 10001
+
+
+def test_boxes_are_kept_per_year(conn, tmp_path):
+    load(conn, tmp_path, SUPPORT)
+    two_children(conn)
+    boxes = [{"child": "Alice", "box": "6GU", "reason": "mineure"}, {"child": "Bob", "box": "9ZZ", "reason": "x"},
+             {"child": "Zoé", "box": "6EL", "reason": "x"}]
+    support.ask(conn, Fake([], boxes), 2026)
+    assert [(c.box, c.box_reason) for c in support.recap(conn, 2026)] == [("6GU", "mineure"), (None, None), (None, None)]
+    assert support.recap(conn, 2025)[0].box is None
+    support.ask(conn, Fake([]), 2026)
+    assert support.recap(conn, 2026)[0].box is None
+
+
 def test_support_page(client, data, tmp_path):
     load(connect(data / "finance.sqlite"), tmp_path, SUPPORT)
-    assert "Aucun enfant" in client.get("/support").text and "Pensions" in client.get("/").text
+    assert "Aucun enfant" in client.get("/support").text and "Impôts" in client.get("/").text
     assert client.post("/support/children", data={"name": "<Alice>", "year": "2026"}, follow_redirects=False).status_code == 303
     assert client.post("/support/children", data={"name": "<Alice>"}).status_code == 400
     page = client.get("/support", params={"year": "2026"}).text
@@ -119,9 +152,11 @@ def test_support_page(client, data, tmp_path):
     assert client.post("/support/assign", data={"tx": tx, "child": "1", "year": "2026"}, follow_redirects=False).status_code == 303
     assert "100,00" in client.get("/support", params={"year": "2026"}).text and "Total 2026" in client.get("/support").text
     assert client.post("/support/assign", data={"tx": 999, "child": "1"}).status_code == 400
-    assert client.post("/support/assign", data={"tx": tx, "child": "all"}, follow_redirects=False).status_code == 303
+    assert client.post("/support/assign", data={"tx": tx, "child": ["1"]}, follow_redirects=False).status_code == 303
+    assert client.post("/support/assign", data={"tx": tx}).status_code == 400  # nobody ticked
+    assert client.post("/support/decide", data={"tx": tx, "do": "assign", "child": ["1"]}, follow_redirects=False).status_code == 303
     assert client.post("/support/decide", data={"tx": tx, "do": "release"}, follow_redirects=False).status_code == 303
     assert client.post("/support/decide", data={"tx": tx, "do": "accept"}).status_code == 400
     assert client.post("/support/children/remove", data={"child": "1"}, follow_redirects=False).status_code == 303
     assert client.get("/support", params={"year": "<x>", "q": "<b>"}).status_code == 200
-    assert client.post("/support/ask", data={"year": "2026"}).status_code == 400  # no LLM key
+    assert client.post("/support/ask", data={"year": "2026"}).status_code == 400  # no key

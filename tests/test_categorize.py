@@ -163,9 +163,9 @@ def seen(conn, *ids):
 
 
 def test_site_without_key_uses_rules_only(client, ledger):
-    assert "Aucune clé LLM" in client.get("/proposals").text
+    assert "Conseiller IA non configuré" in client.get("/proposals").text
     r = client.post("/proposals/run", data=RUN)
-    assert "1 par les règles, 0 par le LLM" in r.text and "BOULANGERIE EXEMPLE 02/01" in r.text
+    assert "1 par les règles, 0 par le Conseiller IA" in r.text and "BOULANGERIE EXEMPLE 02/01" in r.text
     number = categorize.pending(ledger)[0]["id"]
     assert "1 propositions validées" in client.post("/proposals", data={"action": "accept", "ids": [str(number)], "seen": seen(ledger, number)}).text
     assert service.get_transaction(ledger, number)["category"] == "Courses"
@@ -332,7 +332,7 @@ def test_one_single_view(client, ledger):
     add(ledger, "AUTRE INVENTE", "Courses")
     categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
     page = client.get("/transactions").text
-    assert "À valider" not in page and ">Moi</th>" in page and "Demander l’avis du LLM" in page
+    assert "À valider" not in page and ">Moi</th>" in page and "Demander l’avis du Conseiller IA" in page
     only = client.get("/transactions", params={"opinion": "waiting"}).text
     assert "GARAGE INVENTE" in only and "AUTRE INVENTE" not in only and "à corriger (1)" in only
     old = client.get("/proposals", follow_redirects=False)

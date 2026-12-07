@@ -47,7 +47,7 @@ def _button(key: str, name: str, text: str) -> str:
 def _row(f: checks.Finding) -> str:
     advice = ""
     if f.advice:
-        advice = f'<br><small>LLM : {ADVICE[f.advice]}. {escape(f.note or "")}</small>'
+        advice = f'<br><small>Conseiller IA : {ADVICE[f.advice]}. {escape(f.note or "")}</small>'
     buttons = "" if f.verdict == checks.NORMAL else _button(f.key, "normal", "Normal")
     if f.verdict != checks.VERIFY:
         buttons += " " + _button(f.key, "verify", "À vérifier")
@@ -70,7 +70,7 @@ def _table(items: list[checks.Finding]) -> str:
 
 def _ask_form(instruction: str) -> str:
     if not llm.configured():
-        return '<p class="muted">Aucune clé LLM configurée : seules les règles ci-dessous s’appliquent.</p>'
+        return '<p class="muted">Conseiller IA non configuré : seules les règles ci-dessous s’appliquent.</p>'
     return (
         '<form class="panel run" method="post" action="/checks/analyse" data-wait>'
         f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les mouvements listés non jugés normaux '
@@ -78,7 +78,7 @@ def _ask_form(instruction: str) -> str:
         "la consigne. Il donne un avis, il ne classe rien.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{checks.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        '<p><button class="primary">Demander l’analyse au LLM</button></p>'
+        '<p><button class="primary">Demander l’analyse au Conseiller IA</button></p>'
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -102,7 +102,7 @@ def _page(notice: str = "", status: int = 200, instruction: str = "") -> HTMLRes
     opinion = ""
     if said:
         lines = "<br>".join(escape(said).split("\n"))
-        opinion = f'<section class="panel"><h2>Dernière analyse du LLM</h2><p>{lines}</p></section>'
+        opinion = f'<section class="panel"><h2>Dernière analyse du Conseiller IA</h2><p>{lines}</p></section>'
     body = (
         f"{notice}"
         f'<p class="muted">Repérés par des règles fixes sur les {checks.RECENT_DAYS} derniers jours importés de chaque '
@@ -134,7 +134,7 @@ def analyse(instruction: str = Form("")) -> HTMLResponse:
         return _page(f'<p class="alert refused" role="alert">{text}</p>', status, instruction)
 
     if not llm.configured():
-        return refused("Aucune clé LLM configurée.", 400)
+        return refused("Conseiller IA non configuré.", 400)
     if not _running.acquire(blocking=False):  # a double click must not pay twice
         return refused("Une demande est déjà en cours.", 409)
     try:
@@ -142,7 +142,7 @@ def analyse(instruction: str = Form("")) -> HTMLResponse:
             try:
                 done = checks.analyse(conn, llm.OpenAI(), instruction)
             except llm.LLMError:
-                return refused("Le fournisseur LLM n’a pas donné de réponse utilisable "
+                return refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                "(clé, modèle ou réseau à vérifier).", 502)
     finally:
         _running.release()

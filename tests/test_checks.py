@@ -80,7 +80,7 @@ def test_page(client, data, tmp_path, monkeypatch):
     conn = connect(data / "finance.sqlite")
     load(conn, tmp_path, HISTORY)
     text = client.get("/checks").text
-    assert "Doubles débits possibles" in text and "Aucune clé LLM" in text
+    assert "Doubles débits possibles" in text and "Conseiller IA non configuré" in text
     key = checks.findings(conn)[0].key
     assert client.post("/checks", data={"normal": key}, follow_redirects=False).status_code == 303
     assert "Jugés normaux (1)" in client.get("/checks").text

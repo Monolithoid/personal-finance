@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS support (        -- an operation tied to a child (sha
     reason         TEXT,                    -- of the LLM
     PRIMARY KEY (transaction_id, child_id)
 );
+CREATE TABLE IF NOT EXISTS child_boxes (    -- tax return box the LLM saw for a child and a year
+    child_id INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    year     INTEGER NOT NULL,
+    box      TEXT NOT NULL,
+    reason   TEXT,
+    PRIMARY KEY (child_id, year)
+);
 """
 
 

@@ -34,11 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--since")
     p.add_argument("--until")
 
-    p = sub.add_parser("categorize", help="propose categories (rules, then the LLM if LLM_API_KEY is set)")
+    p = sub.add_parser("categorize", help="propose categories (rules, then the AI advisor if LLM_API_KEY is set)")
     p.add_argument("--category", action="append", help=f"category to check, repeatable ('{service.NO_CATEGORY}': without one)")
     p.add_argument("--again", action="store_true", help="also operations already examined, waiting proposals included")
 
-    p = sub.add_parser("evaluate", help="measure rules and LLM on operations already categorised")
+    p = sub.add_parser("evaluate", help="measure rules and AI advisor on operations already categorised")
     p.add_argument("--sample", type=int, default=200, help="operations hidden then guessed")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-llm", action="store_true", help="rules only, nothing is sent")
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
                 categories=set(args.category) if args.category else None, again=args.again,
             )
             print(
-                f"examined {counts['targets']}: proposed by rules {counts['regle']}, by the LLM {counts['llm']}, "
+                f"examined {counts['targets']}: proposed by rules {counts['regle']}, by the AI advisor {counts['llm']}, "
                 f"confirmed {counts['confirmed']}, left {counts['left']}"
             )
         elif args.cmd == "evaluate":
