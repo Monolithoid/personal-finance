@@ -3,7 +3,6 @@ opinion of the LLM on request."""
 
 from __future__ import annotations
 
-import threading
 from contextlib import closing
 from html import escape
 
@@ -14,6 +13,7 @@ from .. import checks, llm
 from ..store import connect
 from .french import day, euros
 from .layout import page
+from .running import PersonalLock
 
 TITLES = {
     "double": "Doubles débits possibles",
@@ -23,7 +23,7 @@ TITLES = {
     "new": "Nouveaux bénéficiaires",
 }
 ADVICE = {checks.NORMAL: "normal", checks.VERIFY: "à vérifier"}
-_running = threading.Lock()
+_running = PersonalLock()
 
 router = APIRouter()
 

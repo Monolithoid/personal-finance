@@ -30,7 +30,17 @@ def client(data):
     return c
 
 
+def known_from_ofx(label):
+    """An account as an OFX import leaves it, which a CSV file may then complete."""
+    conn = connect()
+    conn.execute("INSERT OR IGNORE INTO accounts (label, kind, ref) VALUES (?, 'checking', ?)", (label, f"REF-{label}"))
+    conn.commit()
+    conn.close()
+
+
 def send(client, name, content, **fields):
+    if name.endswith(".csv") and fields.get("account"):
+        known_from_ofx(fields["account"])
     return client.post("/import", files={"file": (name, content)}, data=fields)
 
 
@@ -85,7 +95,7 @@ def test_uploaded_file_name_is_not_shown_or_stored(client, data):
         ("x.txt", {}, "seuls les fichiers .ofx et .csv"),
         ("x.csv", {"account": "main"}, "choisissez le format"),
         ("x.csv", {"profile": "/etc/passwd.json", "account": "main"}, "choisissez le format"),
-        ("x.csv", {"profile": "credit-mutuel-account"}, "demande un nom de compte"),
+        ("x.csv", {"profile": "credit-mutuel-account"}, "importez d’abord"),
         ("x.ofx", {"account": "a" * 41}, "au plus 40"),
         ("x.csv", {"profile": "credit-mutuel-account", "account": "main"}, "ne correspond pas"),
         ("x.ofx", {}, "aucune opération trouvée"),
@@ -103,7 +113,9 @@ def test_a_file_without_operations_is_not_an_import(client, data, name):
     r = send(client, name, content, profile="credit-mutuel-account", account="typo")
     assert r.status_code == 400 and "aucune opération trouvée" in r.text
     conn = connect(data / "finance.sqlite")
-    assert service.list_accounts(conn) == [] and service.last_import_date(conn) is None
+    # the refused file adds nothing to what was there before it
+    assert [a["label"] for a in service.list_accounts(conn)] == (["typo"] if name.endswith("csv") else [])
+    assert service.count_transactions(conn) == 0 and service.last_import_date(conn) is None
 
 
 def test_a_bad_line_rolls_the_whole_file_back(client, data):

@@ -13,13 +13,13 @@ from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import advice, budget, checks, service
-from ..store import connect
+from ..store import connect, is_guest
 from .budget_charts import balance_chart
 from .budget_page import card_note
 from .categories import Palette, category_bars, spending_charts
 from .french import KINDS, day, euros, month
 from .layout import page
-from .pages import reminder
+from .pages import PRIVACY, reminder
 
 router = APIRouter()
 
@@ -55,7 +55,7 @@ def _card(account: dict, cards: list[dict], balances: dict, totals: dict) -> str
     """An account, with the payment cards debited from it."""
     label = account["label"]
     figure, note = _figures(account, balances, totals)
-    kind = KINDS.get(account["kind"], account["kind"])
+    kind = " · ".join(filter(None, (KINDS.get(account["kind"], account["kind"]), account["bank"])))
     attached = ""
     for card in cards:
         amount, about = _figures(card, balances, totals)
@@ -98,7 +98,8 @@ def _overview(accounts: list[dict], balances: dict, due: budget.CardDue | None) 
 
 def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     if not accounts:
-        return "<p>Aucun compte pour l’instant.</p>"
+        start = '<p>Aucun compte pour l’instant. <a href="/import">Importez un fichier OFX</a> de votre banque.</p>'
+        return start + (PRIVACY if is_guest() else "")
     labels = {a["label"] for a in accounts}
     top = [a for a in accounts if a["parent"] not in labels]
     return '<div class="cards">' + "".join(
@@ -169,7 +170,6 @@ def _rename(accounts: list[dict], open_: bool) -> str:
         '<form class="stack" method="post" action="/accounts/rename">'
         f'<label>Compte <select name="account">{options}</select></label>'
         f'<label>Nouveau nom (jamais un numéro de compte) <input name="name" maxlength="{service.MAX_ACCOUNT_NAME}" required></label>'
-        '<p class="muted">Aux prochains imports CSV, indiquez le nouveau nom : l’ancien créerait un autre compte.</p>'
         "<button>Renommer</button></form></details>"
     )
 

@@ -1,5 +1,6 @@
-"""Web site. Everything is closed to anyone but the signed-in owner, except the few
-public paths below, so that a page added later is protected without doing anything."""
+"""Web site. Everything is closed to anyone but the signed-in owner and guests, except the
+few public paths below, so that a page added later is protected without doing anything.
+Each request only sees the data folder of the person who sent it."""
 
 from __future__ import annotations
 
@@ -11,15 +12,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from ..store import ENV_DATA_DIR
-from . import accounts_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
+from ..store import ENV_DATA_DIR, NOBODY, scoped
+from . import accounts_page, admin_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
 from .layout import frame
 
 PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
-PAGES = frozenset({"/", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile"})  # visitors are sent to sign in
+PAGES = frozenset({"/", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile", "/admin"})  # visitors are sent to sign in
 # The file limit plus room for the multipart envelope and the other fields.
 MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 
@@ -50,6 +51,7 @@ app.include_router(checks_page.router)
 app.include_router(advice_page.router)
 app.include_router(support_page.router)
 app.include_router(backup_page.router)
+app.include_router(admin_page.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
@@ -99,17 +101,19 @@ app.add_middleware(NoWebSocket)
 async def gate(request: Request, call_next):
     path = request.scope["path"]
     public = path in PUBLIC_PATHS or path.startswith(STATIC_PREFIX)
+    scope = None if public else auth.session_scope(request)
     response: Response
     if _from_another_origin(request):
         response = JSONResponse({"detail": "Requête d’une autre origine refusée."}, status_code=403)
-    elif not (public or auth.signed_in(request)) and request.method == "GET" and path in PAGES:
+    elif not (public or scope) and request.method == "GET" and path in PAGES:
         response = RedirectResponse("/signin", status_code=303)
-    elif not (public or auth.signed_in(request)):
+    elif not (public or scope):
         response = JSONResponse({"detail": "Connectez-vous d’abord."}, status_code=401)
     elif _too_large(request):
         response = JSONResponse({"detail": "Requête trop volumineuse ou de taille inconnue."}, status_code=413)
     else:
-        response = await call_next(request)
+        with scoped(scope or NOBODY):
+            response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
     if not path.startswith(STATIC_PREFIX):
         response.headers["Cache-Control"] = "no-store"

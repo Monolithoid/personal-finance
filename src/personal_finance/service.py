@@ -78,7 +78,7 @@ def import_file(
 
 def list_accounts(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
-        """SELECT a.label, a.kind, p.label AS parent, COUNT(t.id) AS transactions,
+        """SELECT a.label, a.kind, a.bank, p.label AS parent, COUNT(t.id) AS transactions,
                   MIN(t.date) AS first_date, MAX(t.date) AS last_date
            FROM accounts a LEFT JOIN accounts p ON p.id = a.parent_id
            LEFT JOIN transactions t ON t.account_id = a.id
@@ -113,15 +113,32 @@ def _balance_days(conn: sqlite3.Connection) -> dict[str, dict[str, list[sqlite3.
     return result
 
 
+def _day_balances(conn: sqlite3.Connection) -> dict[str, dict[str, int]]:
+    """Balance known at the end of some days, per account label. The balances written next
+    to operations come first; the one a statement gives fills the other days."""
+    result: dict[str, dict[str, int]] = {}
+    for row in conn.execute(
+        """SELECT a.label, s.date, s.cents FROM statement_balances s
+           JOIN accounts a ON a.id = s.account_id ORDER BY a.id, s.date"""
+    ):
+        result.setdefault(row["label"], {})[row["date"]] = row["cents"]
+    for label, days in _balance_days(conn).items():
+        for day, ops in days.items():
+            cents = _closing(ops)
+            if cents is not None:
+                result.setdefault(label, {})[day] = cents
+    return result
+
+
 def account_balances(conn: sqlite3.Connection) -> dict[str, tuple[int, str]]:
     """Last balance known from an export, per account label: (cents, date). Accounts whose
     last day is ambiguous are left out."""
+    unsure = {label: max(days) for label, days in _balance_days(conn).items()}
     result = {}
-    for label, days in _balance_days(conn).items():
+    for label, days in _day_balances(conn).items():
         day = max(days)
-        cents = _closing(days[day])
-        if cents is not None:
-            result[label] = (cents, day)
+        if unsure.get(label, "") <= day:
+            result[label] = (days[day], day)
     return result
 
 
@@ -129,14 +146,8 @@ def balance_history(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]
     """Balance at the end of each month, per account label: (month, cents), oldest first,
     from exported balances only. A month without any keeps the previous figure."""
     result = {}
-    for label, days in _balance_days(conn).items():
-        known = {}
-        for day, ops in days.items():
-            cents = _closing(ops)
-            if cents is not None:
-                known[day[:7]] = cents
-        if not known:
-            continue
+    for label, days in _day_balances(conn).items():
+        known = {day[:7]: days[day] for day in sorted(days)}
         points, cents = [], 0
         for key in _month_range(min(known), max(known)):
             cents = known.get(key, cents)
@@ -149,6 +160,25 @@ def _month_range(first: str, last: str) -> list[str]:
     """Every 'yyyy-mm' from `first` to `last`, both included."""
     start, end = (int(m[:4]) * 12 + int(m[5:7]) - 1 for m in (first, last))
     return [f"{n // 12:04d}-{n % 12 + 1:02d}" for n in range(start, end + 1)]
+
+
+def ofx_accounts(conn: sqlite3.Connection) -> list[str]:
+    """Accounts created or completed by an OFX file (only OFX gives their reference): the
+    ones a CSV file may then add to."""
+    rows = conn.execute("SELECT label FROM accounts WHERE kind != 'card' AND ref IS NOT NULL ORDER BY id")
+    return [r["label"] for r in rows]
+
+
+def set_bank(conn: sqlite3.Connection, account: str, bank: str) -> None:
+    """The name of the bank of an account and of its cards; empty forgets it."""
+    bank = " ".join(bank.split())
+    if len(bank) > MAX_ACCOUNT_NAME or not bank.isprintable():
+        raise ValueError("invalid bank name")
+    row = conn.execute("SELECT id FROM accounts WHERE label = ?", (account,)).fetchone()
+    if row is None:
+        raise ValueError("unknown account")
+    conn.execute("UPDATE accounts SET bank = ? WHERE id = ? OR parent_id = ?", (bank or None, row["id"], row["id"]))
+    conn.commit()
 
 
 def rename_account(conn: sqlite3.Connection, old: str, new: str) -> None:

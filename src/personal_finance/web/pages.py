@@ -10,7 +10,6 @@ import json
 import os
 import sqlite3
 import tempfile
-import threading
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -23,18 +22,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import advice, categorize, llm, service
 from ..readers.csv_profile import list_profiles, profile_titles
-from ..store import connect
+from ..store import connect, is_guest
 from .advice_page import amount, typed
 from .categories import Palette
 from .french import day, euros, message, month
 from .layout import page
+from .running import PersonalLock
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
 DEFAULT_REMINDER_DAYS = 35
 MAX_NAME = categorize.MAX_NAME  # characters of a category or subcategory
 SURE = 0.8  # proposals of a rule at least this sure come already ticked
-_running = threading.Lock()
+_running = PersonalLock()
 FILTER_KEYS = ("account", "category", "since", "until", "q", "opinion", "page")
 DECISIONS = {"accept": "validées", "reject": "rejetées"}
 TransactionId = PathParam(ge=1, le=2**62)
@@ -405,13 +405,34 @@ def decide(
     return RedirectResponse(f"/transactions?{back}&{result}", status_code=303)
 
 
+PRIVACY = (
+    '<p class="alert">Vos données sont séparées de celles des autres utilisateurs. La personne qui '
+    "héberge ce site peut techniquement les lire. Les demandes au Conseiller IA en envoient une partie "
+    "à OpenAI.</p>"
+)
+
+
+def _banks_form(accounts: list[dict]) -> str:
+    """The bank of each account: read in an export when it says it, otherwise typed here."""
+    forms = "".join(
+        '<form class="stack" method="post" action="/profile/bank">'
+        f'<input type="hidden" name="account" value="{escape(a["label"])}">'
+        f'<label>Banque du compte {escape(a["label"])} <input name="bank" maxlength="{service.MAX_ACCOUNT_NAME}" '
+        f'value="{escape(a["bank"] or "")}"></label><button>Enregistrer la banque</button></form>'
+        for a in accounts if not a["parent"]
+    )
+    return f'<section class="panel stack"><h2>Mes banques</h2>{forms}</section>' if forms else ""
+
+
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
     with closing(connect()) as conn:
         margin = typed(advice.get_margin(conn))
+        accounts = service.list_accounts(conn)
         if text is None:
             text = service.get_profile(conn)
     body = (
         f"{notice}"
+        f"{PRIVACY if is_guest() else ''}"
         '<p class="alert">Rappel : ce profil est envoyé à OpenAI tel que vous l’écrivez (seuls les IBAN, numéros de carte '
         "masqués et adresses e-mail sont remplacés). Évitez téléphone, adresse, noms complets et tout ce que vous "
         "ne voulez pas transmettre.</p>"
@@ -425,6 +446,7 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         "<p>La marge de sécurité est la somme que les conseils laissent toujours de côté sur vos comptes courants.</p>"
         f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
         '<button class="primary">Enregistrer la marge</button></form>'
+        f"{_banks_form(accounts)}"
     )
     return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
 
@@ -447,6 +469,17 @@ def save_profile(profile: str = Form("")) -> Response:
     return RedirectResponse("/profile?saved=1", status_code=303)
 
 
+@router.post("/profile/bank")
+def save_bank(account: str = Form(""), bank: str = Form("")) -> Response:
+    with closing(connect()) as conn:
+        try:
+            service.set_bank(conn, account, bank)
+        except ValueError:
+            return _profile_page('<p class="alert refused" role="alert">Banque non enregistrée : '
+                                 f"{service.MAX_ACCOUNT_NAME} caractères affichables au maximum.</p>", 400)
+    return RedirectResponse("/profile?saved=1", status_code=303)
+
+
 @router.post("/profile/margin")
 def save_margin(margin: str = Form("")) -> Response:
     try:
@@ -460,20 +493,39 @@ def save_margin(margin: str = Form("")) -> Response:
 
 def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
     with closing(connect()) as conn:
-        labels = [a["label"] for a in service.list_accounts(conn) if not a["parent"]]
+        accounts = [a for a in service.list_accounts(conn) if not a["parent"]]
+        known = service.ofx_accounts(conn)
+    labels = [a["label"] for a in accounts]
+    if any(not a["bank"] for a in accounts):
+        notice += '<p class="muted">Indiquez le nom de votre banque dans <a href="/profile">Mon profil</a>.</p>'
     suggestions = "".join(f'<option value="{escape(v)}">' for v in labels)
-    profiles = _options(list_profiles(), "", "aucun (fichier OFX)", profile_titles())
     body = (
         f"{notice}"
         '<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">'
-        f'<label>Fichier (OFX ou CSV, {MAX_FILE_BYTES // (1024 * 1024)} Mo au maximum) '
-        '<input type="file" name="file" accept=".ofx,.csv" required></label>'
-        f'<label>Format du CSV <select name="profile">{profiles}</select></label>'
-        '<label>Nom du compte (obligatoire en CSV ; jamais un numéro de compte) '
+        "<h2>1. Les opérations (OFX)</h2>"
+        f'<label>Fichier OFX ({MAX_FILE_BYTES // (1024 * 1024)} Mo au maximum) '
+        '<input type="file" name="file" accept=".ofx" required></label>'
+        '<label>Nom du compte (facultatif ; pour un compte déjà listé, reprenez son nom ; jamais un numéro de compte) '
         f'<input name="account" list="accounts" maxlength="40"></label><datalist id="accounts">{suggestions}</datalist>'
         '<button class="primary">Importer</button></form>'
+        f"{_csv_form(known)}"
     )
     return HTMLResponse(page("Import", body, "/import"), status_code=status)
+
+
+def _csv_form(accounts: list[str]) -> str:
+    """The second step, open once an OFX file has been imported."""
+    title = "<h2>2. Les catégories de la banque (CSV, facultatif)</h2>"
+    if not accounts:
+        return f'<section class="panel stack">{title}<p class="muted">Importez d’abord le fichier OFX de votre compte (et pas seulement celui d’une carte).</p></section>'
+    return (
+        f'<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">{title}'
+        "<p>Si l’export CSV de votre banque contient des catégories, il complète les opérations déjà importées.</p>"
+        '<label>Fichier CSV <input type="file" name="file" accept=".csv" required></label>'
+        f'<label>Format <select name="profile" required>{_options(list_profiles(), "", "choisir…", profile_titles())}</select></label>'
+        f'<label>Compte <select name="account" required>{_options(accounts, "", "choisir…")}</select></label>'
+        "<button>Ajouter le CSV</button></form>"
+    )
 
 
 def _refused(reason: str, status: int = 400) -> HTMLResponse:
@@ -502,8 +554,9 @@ def import_upload(
     if suffix == ".csv":
         if profile not in list_profiles():  # never a path chosen by the client
             return _refused("choisissez le format du CSV")
-        if not account:
-            return _refused("un fichier CSV demande un nom de compte")
+        with closing(connect()) as conn:
+            if account not in service.ofx_accounts(conn):
+                return _refused("importez d’abord le fichier OFX de ce compte (en reprenant son nom s’il existe déjà), puis choisissez-le")
     content = file.file.read(MAX_FILE_BYTES + 1)
     if len(content) > MAX_FILE_BYTES:
         return _refused("le fichier est trop volumineux", 413)

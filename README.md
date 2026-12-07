@@ -10,7 +10,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 
 ## Status
 
-Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
+Early: ledger and import, a site for an owner and a few guests (Google sign-in, accounts, transactions,
 file import, export reminder, dark interface in French), categorisation proposals (rules and AI advisor), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an AI advisor opinion on request), money questions and monthly targets. Child support recap for the tax return.
 
 ## Quick start
@@ -41,7 +41,7 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 |---|---|
 | `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
-| `ALLOWED_EMAIL` | the only Google account (Gmail or Workspace) allowed in. If it or the client ID is missing, nobody gets in |
+| `ALLOWED_EMAIL` | the owner's Google account (Gmail or Workspace). If it or the client ID is missing, nobody gets in |
 | `EXPORT_REMINDER_DAYS` | optional, default 35: days without an import before the site asks for a new export |
 | `LLM_API_KEY` | optional OpenAI API key (secret, billed per use). Without it only local rules propose categories |
 | `LLM_MODEL` | optional, default `gpt-6-luna` |
@@ -65,6 +65,16 @@ The session lasts 7 days, in a signed `HttpOnly` cookie; the signing key is crea
 data folder (`session.key`). Signing out forgets the cookie in that browser; delete
 `session.key` to close every session everywhere. HTTPS is required.
 
+## Guests
+
+The owner adds the Google addresses of guests on the **Administration** page, which only they see
+(kept in `guests.json` in the data folder). Each guest gets their own ledger, profile and backups, in
+`$PERSONAL_FINANCE_DATA/users/<address>/`; the owner's stay at the root. A request only ever
+opens the folder of the person who signed in. Removing an address closes its access at once;
+delete its folder to erase its data. Nothing is encrypted: whoever runs the server can read
+every ledger, so tell your guests. The AI advisor is open to everyone, on the same `LLM_API_KEY`
+(one bill; consider a spending limit at the provider). The command line works on the owner's data.
+
 ## Pages
 
 The site is in French (code and documentation stay in English).
@@ -75,7 +85,7 @@ The site is in French (code and documentation stay in English).
   a chosen month by category (picked in a list or by clicking it in the chart), beside the
   current targets of the advice page: what is left of each, or by how much it is passed (a click on a
   category lists its operations of that month); the balance of each account at the end of each month (exported balances
-  only); renaming an account (use the new name at the next CSV import). Spending means every debit
+  only); renaming an account. Spending means every debit
   except internal transfers; moves to savings count if present.
 - **Budget**: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
@@ -128,8 +138,10 @@ The site is in French (code and documentation stay in English).
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
   operation with the same label; a later import never overwrites it.
-- **Import**: send an OFX file, or a CSV file with its layout and account name (5 MB at
-  most). A refused file changes nothing; the file and its name are not kept.
+- **Import**: first an OFX file (any bank; it also gives the balance of its accounts), then, if the
+  bank's CSV export carries categories, that CSV (with its layout) to complete an account created
+  from OFX (5 MB at most). A refused file changes nothing; the file and its name are not kept.
+- **Mon profil**: also the name of the bank of each account, filled from the export when it says it.
 - When the last import is too old, the accounts page says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
 - Colours: the eight categories that cost the most over the whole ledger get one each, the
