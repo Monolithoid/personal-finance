@@ -101,3 +101,10 @@ def set_limit(email: str, limit: int | None) -> None:
     if limit is not None:
         _checked(limit)
     _change(email, limit=lambda _: limit, asked=lambda _: False)
+
+
+def forget(email: str) -> None:
+    with _lock:
+        saved = _read()
+        if saved.pop(email, None) is not None:
+            write_private(root_dir() / FILE, json.dumps(saved))

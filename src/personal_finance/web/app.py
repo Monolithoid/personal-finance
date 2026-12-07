@@ -131,8 +131,10 @@ def healthz() -> JSONResponse:
 
 
 @app.get("/signin", response_class=HTMLResponse)
-def signin() -> str:
+def signin(deleted: str = "") -> str:
     title = "<h1>personal-finance</h1>"
+    if deleted:
+        title += '<p class="notice" role="status">Votre compte et vos données ont été supprimés de ce site.</p>'
     if not auth.configured():
         return frame(title + "<p>La connexion n’est pas configurée.</p>")
     return frame(

@@ -125,6 +125,10 @@ def _verified_email(credential: str, nonce: str) -> str:
     return email
 
 
+def forget_session(response: Response) -> None:
+    _delete_cookie(response, SESSION_COOKIE)
+
+
 @router.get("/config")
 def sign_in_config(request: Request, response: Response) -> dict[str, str]:
     if not configured():

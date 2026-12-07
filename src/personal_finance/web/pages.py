@@ -20,14 +20,14 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import advice, categorize, llm, quota, service
+from .. import advice, categorize, guests, llm, quota, service
 from ..readers.csv_profile import list_profiles, profile_titles
 from ..store import connect, guest_email, is_guest
 from .advice_page import amount, typed
 from .categories import Palette
 from .french import day, euros, message, month
 from .layout import page
-from . import advisor
+from . import advisor, auth
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
@@ -444,6 +444,24 @@ def _quota_panel() -> str:
     return f'<section class="panel stack" id="advisor"><h2>Conseiller IA</h2><p>{text}</p>{form}</section>'
 
 
+def _delete_panel() -> str:
+    """For a guest: leaving, with everything they stored here."""
+    email = guest_email()
+    if not email:
+        return ""
+    return (
+        '<details class="panel" id="delete"><summary>Supprimer mon compte et mes données</summary>'
+        '<form class="stack" method="post" action="/profile/delete">'
+        "<p>Efface définitivement de ce site vos opérations, catégories, objectifs, profil et réglages, "
+        "puis ferme votre accès. <strong>Aucun retour en arrière.</strong> Pour garder une copie, "
+        '<a href="/backup">téléchargez d’abord une sauvegarde</a>.</p>'
+        '<p class="muted">Ce qui a déjà été envoyé à OpenAI par le Conseiller IA n’est pas concerné.</p>'
+        f'<label>Pour confirmer, saisissez votre adresse ({escape(email)}) '
+        '<input name="confirm" autocomplete="off" required></label>'
+        "<button>Supprimer définitivement</button></form></details>"
+    )
+
+
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
     with closing(connect()) as conn:
         margin = typed(advice.get_margin(conn))
@@ -467,6 +485,7 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
         '<button class="primary">Enregistrer la marge</button></form>'
         f"{_banks_form(accounts)}"
+        f"{_delete_panel()}"
     )
     return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
 
@@ -499,6 +518,30 @@ def ask_for_more() -> Response:
             return _profile_page('<p class="alert refused" role="alert">Demande non transmise : '
                                  "prévenez l’administrateur.</p>", 500)
     return RedirectResponse("/profile#advisor", status_code=303)
+
+
+@router.post("/profile/delete")
+def delete_account(confirm: str = Form("")) -> Response:
+    def refused(text: str, status: int = 400) -> HTMLResponse:
+        return _profile_page(f'<p class="alert refused" role="alert">Rien n’a été supprimé : {text}.</p>', status)
+
+    email = guest_email()
+    if not email:
+        return refused("le compte administrateur ne se supprime pas ici", 403)
+    if confirm.strip().lower() != email:
+        return refused("l’adresse saisie ne correspond pas")
+    if not advisor.RUNNING.acquire(blocking=False):  # an answer on its way would be written back
+        return refused("une demande au Conseiller IA est en cours, réessayez ensuite", 409)
+    try:
+        guests.delete_account(email)
+    except (OSError, ValueError):
+        return HTMLResponse(page("Mon profil", '<p class="alert refused" role="alert">La suppression a échoué, '
+                                 "peut-être en partie : prévenez l’administrateur.</p>", "/profile"), status_code=500)
+    finally:
+        advisor.RUNNING.release()
+    response = RedirectResponse("/signin?deleted=1", status_code=303)
+    auth.forget_session(response)
+    return response
 
 
 @router.post("/profile/bank")
