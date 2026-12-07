@@ -196,3 +196,10 @@ def test_child_panels_fold(client, data, tmp_path):
     done = client.post("/support/decide", data={"tx": tx, "do": "assign", "child": ["1"], "open": "1"}, follow_redirects=False)
     assert "open=1" in done.headers["location"]
     assert client.post("/support/children/birth", data={"child": "1", "birth_date": "x"}).status_code == 400
+
+
+def test_the_year_can_be_changed(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, SUPPORT)
+    page = client.get("/support", params={"year": "2025"}).text
+    assert '<option value="2025" selected>' in page
+    assert "<noscript>" not in page  # filters.js needs the button in the form, else nothing submits

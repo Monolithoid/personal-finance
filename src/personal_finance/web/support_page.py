@@ -238,7 +238,7 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
     top = (
         '<form class="panel filters" method="get" action="/support">'
         f'<label>Année <select name="year">{choices}</select></label>'
-        '<noscript><button>Afficher</button></noscript></form>'
+        '<button>Afficher</button></form>'  # filters.js hides it and submits on change
     )
     recap = (
         f'<p class="panel">Total {chosen} : <strong>{euros(total)}</strong> pour {len(people)} enfant(s). '
