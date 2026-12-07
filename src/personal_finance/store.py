@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 ENV_DATA_DIR = "PERSONAL_FINANCE_DATA"
+
+OWNER_SCOPE = "."  # the owner's data sits at the root of the data folder
+GUESTS = "users"   # each guest has a folder of their own below it
+NOBODY = ""        # a web request without a signed-in person: no data at all
+# Whose data is being served. None outside the web site (command line): the root folder.
+_scope: ContextVar[str | None] = ContextVar("data_scope", default=None)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -16,6 +25,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     ref       TEXT,                     -- bank reference: private, never logged
     parent_id INTEGER REFERENCES accounts(id),
     currency  TEXT NOT NULL DEFAULT 'EUR',
+    bank      TEXT,                     -- read in an export or typed by the owner
     UNIQUE (kind, ref)
 );
 CREATE TABLE IF NOT EXISTS transactions (
@@ -36,6 +46,12 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS tx_lookup ON transactions (account_id, date, amount_cents);
 CREATE INDEX IF NOT EXISTS tx_category ON transactions (category);
 CREATE UNIQUE INDEX IF NOT EXISTS tx_fitid ON transactions (account_id, fitid) WHERE fitid IS NOT NULL;
+CREATE TABLE IF NOT EXISTS statement_balances (  -- balance an export gives for a whole account
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    date       TEXT NOT NULL,
+    cents      INTEGER NOT NULL,
+    PRIMARY KEY (account_id, date)
+);
 CREATE TABLE IF NOT EXISTS imports (
     id          INTEGER PRIMARY KEY,
     format      TEXT NOT NULL,            -- ofx | csv profile name (no file name: may hold an account number)
@@ -102,7 +118,30 @@ CREATE TABLE IF NOT EXISTS tax_notes (      -- what the LLM said of a kind for a
 """
 
 
+@contextmanager
+def scoped(scope: str) -> Iterator[None]:
+    """Serve the data of one person only for the duration of the block."""
+    token = _scope.set(scope)
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
+def is_guest() -> bool:
+    return (_scope.get() or "").startswith(f"{GUESTS}/")
+
+
 def data_dir() -> Path:
+    """The folder of the person being served."""
+    scope = _scope.get()
+    if scope == NOBODY:
+        raise RuntimeError("nobody is signed in: no data to open")
+    return root_dir() if scope is None else root_dir() / scope
+
+
+def root_dir() -> Path:
+    """The data folder of the whole installation: the owner's data and what is shared."""
     value = os.environ.get(ENV_DATA_DIR)
     if not value:
         raise RuntimeError(f"{ENV_DATA_DIR} is not set: data lives outside the repository")
@@ -117,7 +156,7 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     """Open (and create if needed) the database; default: <data dir>/finance.sqlite."""
     if path is None:
         folder = data_dir()
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = folder / "finance.sqlite"
     conn = sqlite3.connect(path)
     prepare(conn)
@@ -144,6 +183,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "accepted_from" not in _columns(conn, "transactions")
             or "turn" not in _columns(conn, "proposals")
             or "birth_date" not in _columns(conn, "children")
+            or "bank" not in _columns(conn, "accounts")
         )
 
     if not outdated():
@@ -161,3 +201,5 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE proposals ADD COLUMN turn INTEGER NOT NULL DEFAULT 0")
         if "birth_date" not in _columns(conn, "children"):
             conn.execute("ALTER TABLE children ADD COLUMN birth_date TEXT")
+        if "bank" not in _columns(conn, "accounts"):
+            conn.execute("ALTER TABLE accounts ADD COLUMN bank TEXT")

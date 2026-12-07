@@ -226,4 +226,17 @@ def import_raw_accounts(
     for i, raw in enumerate(raw_accounts):
         acc_id = ids[i] if i in ids else get_or_create_account(conn, CARD, raw.ref, parent_id=checking_id)
         total.add(import_account(conn, acc_id, raw.transactions, settlement_prefixes))
+        _describe(conn, acc_id, raw)
     return total
+
+
+def _describe(conn: sqlite3.Connection, account_id: int, raw: RawAccount) -> None:
+    """What an export says of the account itself. A bank name already there is kept."""
+    bank = " ".join((raw.bank or "").split())[:40]
+    if bank and bank.isprintable():
+        conn.execute("UPDATE accounts SET bank = ? WHERE id = ? AND bank IS NULL", (bank, account_id))
+    if raw.balance:
+        conn.execute(
+            "INSERT OR REPLACE INTO statement_balances (account_id, date, cents) VALUES (?, ?, ?)",
+            (account_id, *raw.balance),
+        )

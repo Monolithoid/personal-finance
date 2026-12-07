@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import csv
 import io
-import threading
 from contextlib import closing
 from datetime import date
 from html import escape
@@ -19,8 +18,9 @@ from .. import llm, support, taxes
 from ..store import connect
 from .french import day, euros
 from .layout import page
+from .running import PersonalLock
 
-_running = threading.Lock()
+_running = PersonalLock()
 CHILD_ERRORS = {
     "empty": "Indiquez un prénom.",
     "long": f"Le prénom ne peut pas dépasser {support.MAX_NAME} caractères.",

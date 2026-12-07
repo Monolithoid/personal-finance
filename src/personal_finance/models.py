@@ -30,6 +30,8 @@ class RawAccount:
     kind: str  # CHECKING | CARD
     ref: str | None  # bank reference: private, never logged
     transactions: list[RawTransaction] = field(default_factory=list)
+    bank: str | None = None  # name of the bank, when the export says it
+    balance: tuple[str, int] | None = None  # (date, cents) the export gives for the account
 
 
 @dataclass

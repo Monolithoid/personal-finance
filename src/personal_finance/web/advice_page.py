@@ -4,7 +4,6 @@ LLM on request, and the monthly targets of the owner."""
 from __future__ import annotations
 
 import json
-import threading
 from contextlib import closing
 from html import escape
 
@@ -17,8 +16,9 @@ from ..store import connect
 from .categories import Palette
 from .french import euros, month
 from .layout import page
+from .running import PersonalLock
 
-_running = threading.Lock()
+_running = PersonalLock()
 
 router = APIRouter()
 

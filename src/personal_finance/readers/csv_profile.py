@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..models import CARD, CHECKING, RawAccount, RawTransaction
 from ..money import parse_amount_cents
-from ..store import ENV_DATA_DIR, data_dir
+from ..store import ENV_DATA_DIR, root_dir
 
 _MASKED_CARD = re.compile(r"[X*]{4,}\w+")
 
@@ -29,6 +29,7 @@ class Profile:
     columns: dict[str, str]
     settlement_label_prefixes: tuple[str, ...] = ()
     title: str = ""  # shown to the owner
+    bank: str = ""  # name given to the accounts imported with this layout
 
 
 def _files() -> dict:
@@ -37,7 +38,7 @@ def _files() -> dict:
     folders = [resources.files("personal_finance").joinpath("profiles")]
     if os.environ.get(ENV_DATA_DIR):
         try:
-            folders.append(data_dir() / "profiles")
+            folders.append(root_dir() / "profiles")
         except RuntimeError:
             pass  # a refused data folder is reported when the ledger is opened
     return {p.name[:-5]: p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.name.endswith(".json")}
@@ -60,6 +61,7 @@ def load_profile(name_or_path: str) -> Profile:
             columns=dict(data["columns"]),
             settlement_label_prefixes=tuple(data.get("settlement_label_prefixes", ())),
             title=data.get("title", ""),
+            bank=str(data.get("bank", "")),
         )
     except (KeyError, TypeError, AttributeError, ValueError):
         raise ValueError(f"invalid profile: {path.stem if source is path else name_or_path}") from None
@@ -130,7 +132,7 @@ def read_csv(path: Path, profile: Profile) -> list[RawAccount]:
             if profile.kind == CARD and "card" in cols:
                 m = _MASKED_CARD.search(get("card"))
                 ref = m.group(0) if m else None
-            groups.setdefault(ref, RawAccount(kind=profile.kind, ref=ref)).transactions.append(tx)
+            groups.setdefault(ref, RawAccount(kind=profile.kind, ref=ref, bank=profile.bank or None)).transactions.append(tx)
     return list(groups.values())
 
 

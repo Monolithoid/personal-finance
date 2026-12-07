@@ -44,10 +44,22 @@ def _header_encoding(raw: bytes) -> str:
     return "cp1252"
 
 
+def _balance(body: str) -> tuple[str, int] | None:
+    """The ledger balance of a statement; None when absent or unreadable."""
+    block = re.search(r"<LEDGERBAL>(.*?)(?:</LEDGERBAL>|<AVAILBAL>|$)", body, re.S)
+    if not block:
+        return None
+    try:
+        return _iso(_tag(block.group(1), "DTASOF")), parse_amount_auto(_tag(block.group(1), "BALAMT"))
+    except ValueError:
+        return None
+
+
 def read_ofx(path: Path) -> list[RawAccount]:
     raw = Path(path).read_bytes()
     text = raw.decode(_header_encoding(raw), errors="replace")
     accounts: list[RawAccount] = []
+    bank = _tag(text, "ORG") or None  # <FI><ORG>: optional, many banks leave it out
     for m in _STMT.finditer(text):
         body = m.group(2)
         acct_type = _tag(body, "ACCTTYPE").upper()
@@ -58,7 +70,7 @@ def read_ofx(path: Path) -> list[RawAccount]:
         else:
             kind = CHECKING
         ref = _tag(body, "ACCTID") or None
-        acc = RawAccount(kind=kind, ref=ref)
+        acc = RawAccount(kind=kind, ref=ref, bank=bank, balance=None if kind == CARD else _balance(body))
         for t in _TRN.finditer(body):
             blk = t.group(1)
             posted = _tag(blk, "DTPOSTED")

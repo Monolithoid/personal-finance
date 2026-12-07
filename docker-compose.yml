@@ -3,7 +3,8 @@
 #   DATA_DIR            host folder with the private data, mounted on /data. It must exist,
 #                       be owned by PUID:PGID and not be readable by others (chmod 700)
 #   GOOGLE_CLIENT_ID    OAuth client ID of the site (public value, no client secret is used)
-#   ALLOWED_EMAIL       the only Google account that may sign in. Without both, nobody gets in
+#   ALLOWED_EMAIL       the owner's Google account. Without both, nobody gets in
+#   GUEST_EMAILS        optional, comma-separated Google accounts of guests, each with its own data
 #   EXPORT_REMINDER_DAYS optional, days without an import before the site asks for one (35)
 #   LLM_API_KEY         optional, OpenAI key (secret). Without it, only local rules propose
 #   LLM_MODEL           optional, default gpt-6-luna
@@ -20,6 +21,7 @@ services:
       PERSONAL_FINANCE_DATA: /data
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       ALLOWED_EMAIL: ${ALLOWED_EMAIL:-}
+      GUEST_EMAILS: ${GUEST_EMAILS:-}
       EXPORT_REMINDER_DAYS: ${EXPORT_REMINDER_DAYS:-35}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}

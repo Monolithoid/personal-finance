@@ -10,7 +10,7 @@ After cloning: `git config core.hooksPath .githooks` (blocks data and secrets at
 
 ## Status
 
-Early: ledger and import, a site for a single owner (Google sign-in, accounts, transactions,
+Early: ledger and import, a site for an owner and a few guests (Google sign-in, accounts, transactions,
 file import, export reminder, dark interface in French), categorisation proposals (rules and AI advisor), deployment image. Budget figures (recurring operations, card owed, next 30 days). Movement checks (rules, and an AI advisor opinion on request), money questions and monthly targets. Child support recap for the tax return.
 
 ## Quick start
@@ -41,7 +41,8 @@ baked in. `docker-compose.yml` is meant to be read as is by a deployment tool (e
 |---|---|
 | `DATA_DIR` | **required**: host folder holding the private data, mounted on `/data`. It must exist, be owned by `PUID:PGID` and be `chmod 700` (SQLite writes next to its database) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID (type "Web application", with `https://<domain>` as authorised JavaScript origin). No client secret is used |
-| `ALLOWED_EMAIL` | the only Google account (Gmail or Workspace) allowed in. If it or the client ID is missing, nobody gets in |
+| `ALLOWED_EMAIL` | the owner's Google account (Gmail or Workspace). If it or the client ID is missing, nobody gets in |
+| `GUEST_EMAILS` | optional, comma-separated Google accounts of guests (see below) |
 | `EXPORT_REMINDER_DAYS` | optional, default 35: days without an import before the site asks for a new export |
 | `LLM_API_KEY` | optional OpenAI API key (secret, billed per use). Without it only local rules propose categories |
 | `LLM_MODEL` | optional, default `gpt-6-luna` |
@@ -64,6 +65,15 @@ Every page requires a session except the sign-in page, its static files and `/he
 The session lasts 7 days, in a signed `HttpOnly` cookie; the signing key is created in the
 data folder (`session.key`). Signing out forgets the cookie in that browser; delete
 `session.key` to close every session everywhere. HTTPS is required.
+
+## Guests
+
+Each address in `GUEST_EMAILS` gets its own ledger, profile and backups, in
+`$PERSONAL_FINANCE_DATA/users/<address>/`; the owner's stay at the root. A request only ever
+opens the folder of the person who signed in. Removing an address closes its access at the next
+start; delete its folder to erase its data. Nothing is encrypted: whoever runs the server can read
+every ledger, so tell your guests. The AI advisor is open to everyone, on the same `LLM_API_KEY`
+(one bill; consider a spending limit at the provider). The command line works on the owner's data.
 
 ## Pages
 
@@ -128,8 +138,10 @@ The site is in French (code and documentation stay in English).
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
   operation with the same label; a later import never overwrites it.
-- **Import**: send an OFX file, or a CSV file with its layout and account name (5 MB at
-  most). A refused file changes nothing; the file and its name are not kept.
+- **Import**: first an OFX file (any bank; it also gives the balance of its accounts), then, if the
+  bank's CSV export carries categories, that CSV (with its layout) to complete an account created
+  from OFX (5 MB at most). A refused file changes nothing; the file and its name are not kept.
+- **Mon profil**: also the name of the bank of each account, filled from the export when it says it.
 - When the last import is too old, the accounts page says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
 - Colours: the eight categories that cost the most over the whole ledger get one each, the
