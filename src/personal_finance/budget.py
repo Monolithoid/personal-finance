@@ -8,6 +8,7 @@ what was imported.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -38,6 +39,11 @@ class Recurring:
     next: date  # expected
     count: int
     category: str | None
+    key: str = ""  # names it in a form
+    kind: str | None = None  # chosen by the owner (fixed.KINDS)
+    survival: bool = False  # "administrative survival", chosen by the owner
+    proposed_kind: str | None = None  # of the LLM, waiting
+    proposed_survival: bool = False
 
     @property
     def monthly_cents(self) -> int:
@@ -90,6 +96,30 @@ def alike(label: str, amount_cents: int) -> tuple[str, bool]:
     return " ".join(w for w in words.split() if w not in _MONTH_WORDS), credit
 
 
+def mark_key(account_id: int, words: str) -> str:
+    return hashlib.sha256(f"{account_id}\0{words}".encode()).hexdigest()[:16]
+
+
+def _marks(conn: sqlite3.Connection) -> dict[tuple[int, str], sqlite3.Row]:
+    return {(r["account_id"], r["words"]): r for r in conn.execute("SELECT * FROM recurring_marks")}
+
+
+def survival_spending(conn: sqlite3.Connection, month: str) -> dict[str | None, int]:
+    """Per category, what was paid in a month ('YYYY-MM') for the debits marked as
+    administrative survival (positive cents)."""
+    kept = {key for key, mark in _marks(conn).items() if mark["survival"]}
+    rows = conn.execute(
+        """SELECT account_id, label, amount_cents, category FROM transactions
+           WHERE is_internal = 0 AND amount_cents < 0 AND substr(date, 1, 7) = ?""",
+        (month,),
+    )
+    totals: dict[str | None, int] = {}
+    for r in rows:
+        if (r["account_id"], alike(r["label"], r["amount_cents"])[0]) in kept:
+            totals[r["category"]] = totals.get(r["category"], 0) - r["amount_cents"]
+    return totals
+
+
 def recurring(conn: sqlite3.Connection) -> list[Recurring]:
     """Operations still coming back every month, quarter or year, biggest first. "Still"
     is judged against the latest operation of the account, not against today."""
@@ -105,8 +135,9 @@ def recurring(conn: sqlite3.Connection) -> list[Recurring]:
         words, credit = alike(r["label"], r["amount_cents"])
         if words:
             groups.setdefault((r["account_id"], words, credit), []).append(r)
+    marks = _marks(conn)
     found = []
-    for (account_id, _, _), ops in groups.items():
+    for (account_id, words, credit), ops in groups.items():
         days = [date.fromisoformat(o["date"]) for o in ops]
         gaps = [(b - a).days for a, b in zip(days, days[1:])]
         if not gaps:
@@ -124,8 +155,14 @@ def recurring(conn: sqlite3.Connection) -> list[Recurring]:
             if (latest[account_id] - last).days > high + LATE_DAYS:
                 break
             o = ops[-1]
+            mark = None if credit else marks.get((account_id, words))
+            said = {} if mark is None else {
+                "kind": mark["kind"], "survival": bool(mark["survival"]),
+                "proposed_kind": mark["proposed_kind"], "proposed_survival": bool(mark["proposed_survival"]),
+            }
             found.append(Recurring(o["label"], o["account"], o["kind"] == "card", months, usual, last,
-                                   add_months(last, months), len(ops), o["category"]))
+                                   add_months(last, months), len(ops), o["category"],
+                                   mark_key(account_id, words), **said))
             break
     return sorted(found, key=lambda r: (-abs(r.monthly_cents), r.label))
 
@@ -208,6 +245,7 @@ class Charge:
     category: str | None
     fixed_cents: int  # per month, from the recurring debits (positive)
     everyday_cents: int  # the other debits of a usual month (positive)
+    survival_cents: int = 0  # the part of fixed_cents marked as administrative survival
 
     @property
     def total_cents(self) -> int:
@@ -225,9 +263,12 @@ def usual_charges(
     months = [m["month"] for m in months_overview(conn, count)]
     regular = {(r.account, alike(r.label, r.amount_cents)[0]) for r in items if r.amount_cents < 0}
     fixed: dict[str | None, int] = {}
+    survival: dict[str | None, int] = {}
     for r in items:
         if r.amount_cents < 0:
             fixed[r.category] = fixed.get(r.category, 0) - r.monthly_cents
+            if r.survival:
+                survival[r.category] = survival.get(r.category, 0) - r.monthly_cents
     spent: dict[str | None, dict[str, int]] = {}
     rows = conn.execute(
         """SELECT substr(t.date, 1, 7) AS month, t.label, t.amount_cents, t.category, a.label AS account
@@ -239,7 +280,8 @@ def usual_charges(
             per_month = spent.setdefault(r["category"], {})
             per_month[r["month"]] = per_month.get(r["month"], 0) - r["amount_cents"]
     charges = [
-        Charge(c, fixed.get(c, 0), int(median(spent.get(c, {}).get(m, 0) for m in months)) if months else 0)
+        Charge(c, fixed.get(c, 0), int(median(spent.get(c, {}).get(m, 0) for m in months)) if months else 0,
+               survival.get(c, 0))
         for c in fixed.keys() | spent.keys()
     ]
     return months, sorted((c for c in charges if c.total_cents), key=lambda c: (-c.total_cents, c.category or ""))

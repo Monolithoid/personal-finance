@@ -23,7 +23,7 @@ _running = advisor.RUNNING
 router = APIRouter()
 
 _SENT = (
-    "solde, carte à débiter, estimations, totaux par mois (nommés) et par catégorie, opérations récurrentes "
+    "solde, carte à débiter, estimations, totaux par mois (nommés) et par catégorie, opérations récurrentes (avec leur type et la survie administrative) "
     f"et les {advice.MAX_LABELS} libellés les plus lourds des mois complets, avec leur total "
     "(chiffres et références masqués, pas les noms). Avec une demande ou une consigne, un premier appel "
     f"envoie la liste des libellés des {advice.HISTORY_MONTHS} derniers mois pour repérer ceux concernés ; "

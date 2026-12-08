@@ -39,21 +39,24 @@ def months_chart(months: list[dict]) -> str:
             f'<p class="muted">Échelle : la plus haute barre vaut {euros(top)}.</p>')
 
 
-def split_bars(rows: list[tuple[str, int, int]]) -> str:
-    """rows: (name, fixed cents, everyday cents), as bars of one common scale."""
-    top = max(fixed + everyday for _, fixed, everyday in rows) or 1
+def split_bars(rows: list[tuple[str, int, int, int]]) -> str:
+    """rows: (name, survival, other fixed, everyday) in cents, as bars of one common scale."""
+    top = max(sum(parts) for _, *parts in rows) or 1
+    kinds = (("Survie administrative", "survival"), ("Autre récurrent", "c1"), ("Courant", "c2"))
     items = ""
-    for name, fixed, everyday in rows:
-        width = fixed * 100 / top
+    for name, *parts in rows:
+        bar, start = "", 0.0
+        for (told, css), cents in zip(kinds, parts):
+            if cents:
+                width = cents * 100 / top
+                bar += (f'<rect class="{css}" x="{start:.1f}%" width="{width:.1f}%" height="12" rx="2">'
+                        f"<title>{escape(name)} · {told.lower()} : {euros(cents)}</title></rect>")
+                start += width + 0.4
         items += (
-            f'<li><span>{escape(name)}</span><svg width="100%" height="12" aria-hidden="true">'
-            f'<rect class="c1" width="{width:.1f}%" height="12" rx="2">'
-            f"<title>{escape(name)} · fixe : {euros(fixed)}</title></rect>"
-            f'<rect class="c2" x="{width + (0.4 if fixed else 0):.1f}%" width="{everyday * 100 / top:.1f}%" height="12" rx="2">'
-            f"<title>{escape(name)} · courant : {euros(everyday)}</title></rect></svg>"
-            f'<span class="amount">{euros(fixed + everyday)}</span></li>'
+            f'<li><span>{escape(name)}</span><svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
+            f'<span class="amount">{euros(sum(parts))}</span></li>'
         )
-    return f'<ul class="bars">{items}</ul>{legend(("Fixe (récurrent)", "c1"), ("Courant", "c2"))}'
+    return f'<ul class="bars">{items}</ul>{legend(*kinds)}'
 
 
 def balance_chart(dates: list[str], series: list[tuple[str, str, list[int]]]) -> str:

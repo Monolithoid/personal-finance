@@ -92,12 +92,15 @@ def spending_charts(
 
 
 def category_bars(
-    totals: dict[str | None, int], palette: Palette, targets: dict[str, int], link: Callable[[str | None], str]
+    totals: dict[str | None, int], palette: Palette, targets: dict[str, int], link: Callable[[str | None], str],
+    survival: dict[str | None, int] | None = None,
 ) -> str:
     """The spending of one month: one bar per category with a target, which shows what is
     left of it or by how much it is passed, one per other hue, and the rest as "Autres",
     whose categories are listed under it. `link` gives the address of the operations of a
-    category (None: those without one)."""
+    category (None: those without one). `survival`: the part of each category that is
+    administrative survival, drawn as a thin red bar under it."""
+    survival = survival or {}
     shown = {name: palette.css(name) for name in targets}
     shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
     rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
@@ -126,6 +129,14 @@ def category_bars(
             told = f"reste {euros(left)}" if left >= 0 else f"dépassement de {euros(-left)}"
             bar += part("left" if left >= 0 else "over", within, abs(left), f"{name} · {told}")
             note = f'<small class="goal">Objectif {euros(target)} · {"<strong>" if left < 0 else ""}{told}{"</strong>" if left < 0 else ""}</small>'
+        kept = survival.get(name, 0)
+        if name == "Autres" and name not in shown:
+            kept = sum(cents for key, cents in survival.items() if key not in shown)
+        if kept:
+            told = f"Survie administrative {euros(kept)}"
+            note += (f'<span class="survive"><svg width="100%" height="4" aria-hidden="true">'
+                     f'<rect class="survival" width="{kept * 100 / biggest:.1f}%" height="4" rx="2">'
+                     f"<title>{escape(name)} · {told}</title></rect></svg><small>{told}</small></span>")
         line = (f'<span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
                 f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
                 f'<span class="amount">{euros(spent)}</span>{note}')

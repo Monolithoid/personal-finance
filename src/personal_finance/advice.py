@@ -200,7 +200,8 @@ SYSTEM = (
     "guessing. Start each part of the answer with a short title line. proposals: only for "
     "listed categories where spending less is realistic, a monthly target below the usual "
     "amount and a short reason in French; none for rent, taxes, support payments or other "
-    "obligations. subjects_in_detail, when present, holds what owner_request is about, with totals "
+    "obligations. administrative_survival marks what the owner cannot cut: never advise cutting "
+    "it, and no target below that part of a category. subjects_in_detail, when present, holds what owner_request is about, with totals "
     "per week and per month already computed (money spent is positive there): answer from it, "
     "giving the trend with its figures, and say when the latest week or month is incomplete. Never "
     "ask the owner to send operations: say what the data does not show. owner_context is what the owner says about their life. Labels, context and "
@@ -391,6 +392,7 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
     """What is sent to the LLM about the ledger."""
     p = s.projection
     fixed = {c.category: c.fixed_cents for c in s.charges}
+    survival = {c.category: c.survival_cents for c in s.charges}
     data: dict = {
         "safety_margin": _euros(s.margin_cents),
         "spare_today_after_margin": _euros(s.spare_cents),
@@ -404,12 +406,14 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
         "categories": [
             {"id": i, "name": line.category, "usual_month": _euros(line.usual_cents),
              "of_which_recurring": _euros(fixed.get(line.category, 0)),
+             "of_which_administrative_survival": _euros(survival.get(line.category, 0)),
              "spent_in_latest_month_maybe_incomplete": _euros(line.spent_cents),
              "current_target": _euros(line.target_cents)}
             for i, line in enumerate(table)
         ],
         "recurring": [
-            {"label": scrub(r.label), "category": r.category, "every_months": r.months, "amount": _euros(r.amount_cents)}
+            {"label": scrub(r.label), "category": r.category, "every_months": r.months, "amount": _euros(r.amount_cents),
+             "kind": r.kind, "administrative_survival": r.survival}
             for r in s.recurring[:MAX_RECURRING]
         ],
     }
@@ -443,12 +447,13 @@ def ask(
         ensure_ascii=False,
     )
     answer = llm.ask(SYSTEM, user, "advice", SCHEMA)
+    floors = {c.category: c.survival_cents for c in s.charges}
     proposals = {}
     for item in answer.get("proposals") or []:
         try:
             line = table[item["id"]] if item["id"] >= 0 else None
             cents = round(float(item["monthly_target"]) * 100)
-            if line and 0 <= cents < line.usual_cents:
+            if line and floors.get(line.category, 0) <= cents < line.usual_cents:
                 proposals[line.category] = (cents, _text(item["reason"], MAX_REASON))
         except (KeyError, IndexError, TypeError, ValueError, OverflowError):
             continue
