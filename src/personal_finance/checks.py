@@ -142,6 +142,17 @@ def rename_account(conn: sqlite3.Connection, old: str, new: str) -> None:
                          (_missing_key(new.strip(), item), _missing_key(old, item)))
 
 
+def delete_account(conn: sqlite3.Connection, account: str) -> int:
+    """service.delete_account, forgetting too what was decided about the incomes of the
+    account."""
+    names = service.deletion(conn, account)["accounts"]
+    keys = [(_missing_key(i.account, i),) for i in budget.recurring(conn) if i.account in names]
+    erased = service.delete_account(conn, account)
+    with conn:
+        conn.executemany("DELETE FROM checks WHERE key = ?", keys)
+    return erased
+
+
 def detect(conn: sqlite3.Connection) -> list[Finding]:
     """Every finding of the whole ledger, without what was decided about them."""
     ops = _operations(conn)

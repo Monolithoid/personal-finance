@@ -93,7 +93,8 @@ The site is in French (code and documentation stay in English).
   a chosen month by category (picked in a list or by clicking it in the chart), beside the
   current targets of the advice page: what is left of each, or by how much it is passed (a click on a
   category lists its operations of that month); the balance of each account at the end of each month (exported balances
-  only); renaming an account. Spending means every debit
+  only); renaming an account; deleting one, with its cards and operations, after a confirmation that
+  says what goes with it (it cannot be undone, save a backup first). Spending means every debit
   except internal transfers; moves to savings count if present.
 - **Budget**: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited

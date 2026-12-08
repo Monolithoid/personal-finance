@@ -69,3 +69,34 @@ def test_grouped_categories_have_their_own_links(client, data, tmp_path):
     home = client.get("/").text
     assert "category=Cat8&amp;since=2026-03-01" in home and "sans catégorie 11,00" in home
     assert '<a class="row" href="/transactions?category=Cat0&amp;' in home
+
+
+def test_deleting_an_account_takes_its_cards_and_decisions(conn, tmp_path):
+    load(conn, tmp_path, [row("18/05/2026", "AUTRE EXEMPLE", "-1,00")] + HISTORY, CARDS)
+    late = next(f for f in checks.findings(conn) if f.kind == "missing")
+    assert checks.mark(conn, late.key, "normal")
+    first = conn.execute("SELECT MIN(id) FROM transactions").fetchone()[0]
+    conn.execute("INSERT INTO checks (key, verdict) VALUES (?, 'normal')", (f"new:{first}",))
+    assert service.deletion(conn, "main")["operations"] == 13
+    assert checks.delete_account(conn, "main") == 13
+    assert service.list_accounts(conn) == [] and service.count_transactions(conn) == 0
+    assert conn.execute("SELECT COUNT(*) FROM checks").fetchone()[0] == 0
+
+
+def test_deleting_the_last_card_counts_its_statement_again(conn, tmp_path):
+    load(conn, tmp_path, [row("31/01/2026", "RELEVE CARTE", "-100,00")], CARDS)
+    card = next(a["label"] for a in service.list_accounts(conn) if a["kind"] == "card")
+    checks.delete_account(conn, card)
+    assert [a["label"] for a in service.list_accounts(conn)] == ["main"]
+    assert conn.execute("SELECT is_internal FROM transactions").fetchone()[0] == 0
+
+
+def test_deletion_asks_first(client, data, tmp_path):
+    load(connect(data / "finance.sqlite"), tmp_path, HISTORY)
+    asked = client.get("/accounts/delete", params={"account": "main"}).text
+    assert "11 opérations effacées" in asked and 'name="sure"' in asked
+    client.post("/accounts/delete", data={"account": "main"})
+    assert "Total des soldes" in client.get("/").text
+    done = client.post("/accounts/delete", data={"account": "main", "sure": "1"})
+    assert "Compte supprimé" in done.text and "Aucun compte" in done.text
+    assert client.post("/accounts/delete", data={"account": "main", "sure": "1"}).status_code == 400
