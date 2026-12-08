@@ -203,10 +203,10 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
         history = service.balance_history(conn)
         targets = advice.targets(conn)
         chosen = _chosen(months, asked)
-        survival = budget.survival_spending(conn, chosen)
+        survival = budget.survival_spending(conn)
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette, targets, survival)
+        + spending_charts(months[-12:], income, palette, chosen, survival) + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}))
         + _balances(history) + _rename(accounts, renaming) + _delete(accounts)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )

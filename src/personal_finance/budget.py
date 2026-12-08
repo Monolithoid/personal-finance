@@ -140,20 +140,22 @@ def _marks(conn: sqlite3.Connection) -> dict[tuple[int, str], sqlite3.Row]:
     return {(r["account_id"], r["words"]): r for r in conn.execute("SELECT * FROM recurring_marks")}
 
 
-def survival_spending(conn: sqlite3.Connection, month: str) -> dict[str | None, int]:
-    """Per category, what was paid in a month ('YYYY-MM') for the debits marked as
+def survival_spending(conn: sqlite3.Connection) -> dict[str, dict[str | None, int]]:
+    """Per month ('YYYY-MM') then category, what was paid for the debits marked as
     administrative survival (positive cents)."""
     kept = {key for key, mark in _marks(conn).items() if mark["survival"]}
+    if not kept:
+        return {}
     rows = conn.execute(
-        """SELECT account_id, label, amount_cents, category FROM transactions
-           WHERE is_internal = 0 AND amount_cents < 0 AND substr(date, 1, 7) = ?""",
-        (month,),
+        """SELECT substr(date, 1, 7) AS month, account_id, label, amount_cents, category FROM transactions
+           WHERE is_internal = 0 AND amount_cents < 0"""
     )
-    totals: dict[str | None, int] = {}
+    months: dict[str, dict[str | None, int]] = {}
     for r in rows:
         if (r["account_id"], alike(r["label"], r["amount_cents"])[0]) in kept:
+            totals = months.setdefault(r["month"], {})
             totals[r["category"]] = totals.get(r["category"], 0) - r["amount_cents"]
-    return totals
+    return months
 
 
 def recurring(conn: sqlite3.Connection) -> list[Recurring]:

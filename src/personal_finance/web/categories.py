@@ -41,15 +41,19 @@ def _legend_item(name: str, css: str) -> str:
 
 
 def spending_charts(
-    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette, chosen: str
+    months: list[tuple[str, dict[str | None, int]]], income: dict[str, int], palette: Palette, chosen: str,
+    survival: dict[str, dict[str | None, int]],
 ) -> str:
     """Money in beside the spending stacked by category, per month. Each month links to its
-    spending by category; `chosen` is the one shown there."""
+    spending by category; `chosen` is the one shown there. A red line across the spending
+    of a month marks its administrative survival (`survival`: per month then category)."""
     if not months:
         return ""
     stacks = [(key, palette.groups(totals), income.get(key, 0)) for key, totals in months]
     top = max(max(sum(cents for _, _, cents in groups), got) for _, groups, got in stacks) or 1
     columns, table = [], []
+    kept = {key: sum(survival.get(key, {}).values()) for key, _, _ in stacks}
+    marked = any(kept.values())
     for key, groups, got in stacks:
         total = sum(cents for _, _, cents in groups)
         height = got * BAR_HEIGHT / top
@@ -64,23 +68,35 @@ def spending_charts(
             height = cents * BAR_HEIGHT / top
             y -= height
             rects.append(
-                f'<rect class="{css}" x="16" y="{y:.1f}" width="14" height="{max(height - 2, 1):.1f}">'
+                f'<rect class="{css}" x="18" y="{y:.1f}" width="14" height="{max(height - 2, 1):.1f}">'
                 f"<title>{escape(month(key))} · {escape(name)} : {euros(cents)}</title></rect>"
             )
         current = ' aria-current="true"' if key == chosen else ""
-        told = f"{month(key)} : rentrées {euros(got)}, dépenses {euros(total)}. Voir par catégorie"
+        about = f"{month(key)} : rentrées {euros(got)}, dépenses {euros(total)}"
+        if kept[key]:  # drawn last, wider than the column so that it shows on any colour
+            rects.append(
+                f'<rect class="survival" x="15" y="{BAR_HEIGHT - kept[key] * BAR_HEIGHT / top:.1f}" width="20" height="5">'
+                f"<title>{escape(month(key))} · survie administrative : {euros(kept[key])}</title></rect>"
+            )
+            about += f", survie administrative {euros(kept[key])}"
+        told = f"{about}. Voir par catégorie"
         columns.append(
             f'<a class="column" href="/?month={key}#month" aria-label="{escape(told)}"{current}>'
-            f'<svg width="30" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
+            f'<svg width="36" height="{BAR_HEIGHT}" aria-hidden="true">{"".join(rects)}</svg>'
             f'<span class="value">{MONTHS[int(key[5:]) - 1]}</span></a>'
         )
         table.append(
             f'<tr><th scope="row">{escape(month(key))}</th><td class="amount">{euros(got)}</td>'
-            f'<td class="amount">{euros(total)}</td><td class="amount">{euros(got - total, plus=True)}</td></tr>'
+            f'<td class="amount">{euros(total)}</td><td class="amount">{euros(got - total, plus=True)}</td>'
+            + (f'<td class="amount">{euros(kept[key])}</td>' if marked else "") + "</tr>"
         )
     used = [(n, c) for i, (n, c, _) in enumerate(stacks[0][1]) if any(g[i][2] for _, g, _ in stacks)]
     keys = _legend_item("Rentrées (barre de gauche)", INCOME) + "".join(_legend_item(n, c) for n, c in used)
+    if marked:
+        keys += _legend_item("Survie administrative (trait rouge)", "survival")
     head = '<th>Mois</th><th class="amount">Rentrées</th><th class="amount">Dépenses</th><th class="amount">Reste</th>'
+    if marked:
+        head += '<th class="amount">Survie administrative</th>'
     return (
         f'<section class="panel"><h2>Rentrées et dépenses sur {len(months)} mois</h2>'
         f'<div class="scroll recent"><div class="timeline">{"".join(columns)}</div></div>'
