@@ -20,11 +20,11 @@ class Fake:
 
 def test_a_mark_counts_in_the_charges_and_the_month(conn, tmp_path):
     load(conn, tmp_path, HISTORY)
-    assert budget.survival_spending(conn, "2026-03") == {}
+    assert budget.survival_spending(conn) == {}
     survival.save(conn, {debit(conn).key: True, "unknown": True})
     assert debit(conn).survival
     assert [c.survival_cents for c in budget.usual_charges(conn)[1]] == [1000]
-    assert budget.survival_spending(conn, "2026-03") == {"Divers": 1000}
+    assert budget.survival_spending(conn)["2026-03"] == {"Divers": 1000}
     service.rename_account(conn, "main", "courant")
     assert debit(conn).survival  # tied to the account, not to its name
     survival.save(conn, {debit(conn).key: False})
@@ -37,7 +37,7 @@ def test_proposals_wait_for_the_owner(conn, tmp_path):
     assert survival.propose(conn, llm) == 1
     assert "AB12" not in llm.sent[0] and "EF56" not in llm.sent[0]
     assert (debit(conn).survival, debit(conn).proposed_survival) == (False, True)
-    assert budget.survival_spending(conn, "2026-03") == {}
+    assert budget.survival_spending(conn) == {}
     survival.save(conn, {debit(conn).key: False})  # refused: not asked again
     assert not debit(conn).proposed_survival and survival.propose(conn, llm) == 0 and len(llm.sent) == 1
 
@@ -72,6 +72,7 @@ def test_pages(client, data, tmp_path):
     done = client.post("/budget/survival", data={"key": key, "survival": key})
     assert '<rect class="survival"' in done.text and "de survie administrative" in done.text
     march = client.get("/", params={"month": "2026-03"}).text
+    assert march.count('<rect class="survival" x="15"') == 3 and "mars 2026 · survie administrative" in march
     assert '<rect class="survival"' in march and "Survie administrative 10,00\xa0€" in march
     client.post("/budget/survival", data={"key": key})
     assert "de survie administrative" not in client.get("/budget").text
