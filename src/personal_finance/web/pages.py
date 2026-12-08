@@ -21,7 +21,6 @@ from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import advice, categorize, guests, llm, quota, service
-from ..readers.csv_profile import list_profiles, profile_titles
 from ..store import connect, guest_email, is_guest
 from .advice_page import amount, typed
 from .categories import Palette
@@ -586,6 +585,7 @@ def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
         '<button class="primary">Importer</button></form>'
         f"{_csv_form(known)}"
         f"{PRIVACY if is_guest() else ''}"
+        '<script src="/static/wait.js" defer></script>'
     )
     return HTMLResponse(page("Import", body, "/import"), status_code=status)
 
@@ -596,12 +596,14 @@ def _csv_form(accounts: list[str]) -> str:
     if not accounts:
         return f'<section class="panel stack">{title}<p class="muted">Importez d’abord le fichier OFX de votre compte (et pas seulement celui d’une carte).</p></section>'
     return (
-        f'<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">{title}'
+        f'<form class="panel stack" method="post" action="/import" enctype="multipart/form-data" data-wait>{title}'
         "<p>Si l’export CSV de votre banque contient des catégories, il complète les opérations déjà importées.</p>"
         '<label>Fichier CSV <input type="file" name="file" accept=".csv" required></label>'
-        f'<label>Format <select name="profile" required>{_options(list_profiles(), "", "choisir…", profile_titles())}</select></label>'
+        '<p class="muted">Les colonnes sont reconnues automatiquement, quelle que soit la banque. Pour un format '
+        "jamais vu, le Conseiller IA lit une fois les premières lignes du fichier (envoyées à OpenAI, numéros de "
+        "compte masqués), puis le format est mémorisé.</p>"
         f'<label>Compte <select name="account" required>{_options(accounts, "", "choisir…")}</select></label>'
-        "<button>Ajouter le CSV</button></form>"
+        '<button>Ajouter le CSV</button><p class="wait" role="status" hidden>Lecture du fichier…</p></form>'
     )
 
 
@@ -611,15 +613,27 @@ def _refused(reason: str, status: int = 400) -> HTMLResponse:
     )
 
 
+class _LayoutAdvisor:
+    """The AI advisor, asked only when a CSV layout was never seen: within the quota."""
+
+    def ask(self, *args):
+        if not _running.acquire(blocking=False):
+            raise ValueError("AI advisor busy")
+        try:
+            if advisor.exhausted():
+                raise ValueError("AI advisor quota exhausted")
+            return advisor.Metered().ask(*args)
+        finally:
+            _running.release()
+
+
 @router.get("/import", response_class=HTMLResponse)
 def import_form() -> HTMLResponse:
     return _import_page()
 
 
 @router.post("/import", response_class=HTMLResponse)
-def import_upload(
-    file: UploadFile = File(...), profile: str = Form(""), account: str = Form("")
-) -> HTMLResponse:
+def import_upload(file: UploadFile = File(...), account: str = Form("")) -> HTMLResponse:
     # The name sent by the browser is only used to tell OFX from CSV: it may hold an
     # account number, so it is never stored, shown or logged.
     suffix = Path(file.filename or "").suffix.lower()
@@ -629,8 +643,6 @@ def import_upload(
     if len(account) > 40 or not account.isprintable():
         return _refused("le nom du compte doit faire au plus 40 caractères affichables")
     if suffix == ".csv":
-        if profile not in list_profiles():  # never a path chosen by the client
-            return _refused("choisissez le format du CSV")
         with closing(connect()) as conn:
             if account not in service.ofx_accounts(conn):
                 return _refused("importez d’abord le fichier OFX de ce compte (en reprenant son nom s’il existe déjà), puis choisissez-le")
@@ -643,8 +655,10 @@ def import_upload(
             path.write_bytes(content)
             with closing(connect()) as conn:  # closing without commit rolls back
                 result = service.import_file(
-                    conn, path, profile=profile if suffix == ".csv" else None, account=account or None
+                    conn, path, account=account or None, client=_LayoutAdvisor() if llm.configured() else None
                 )
+    except llm.LLMError:
+        return _refused("le Conseiller IA n’a pas donné de réponse utilisable pour reconnaître les colonnes", 502)
     except UnicodeError:
         return _refused("l’encodage du fichier ne correspond pas à ce format")
     except ValueError as error:  # messages of our own readers: no path, no reference
@@ -652,7 +666,11 @@ def import_upload(
     except Exception:  # noqa: BLE001 - details could hold a path or a reference
         return _refused("le fichier n’a pas pu être importé")
     warnings = "".join(f"<li>{escape(message(w, 'avertissement à la lecture du fichier'))}</li>" for w in result.warnings)
+    names = {"date": "date", "value_date": "date de valeur", "label": "libellé", "amount": "montant", "debit": "débit",
+             "credit": "crédit", "category": "catégorie", "subcategory": "sous-catégorie", "balance": "solde", "card": "carte"}
+    found = ", ".join(f"{names[k]} « {v} »" for k, v in result.learned.items())
     notice = (
+        (f'<p class="notice">Nouveau format mémorisé : {escape(found)}.</p>' if found else "") +
         f'<p class="notice" role="status"><strong>Import réussi.</strong> {result.inserted} nouvelles, {result.merged} déjà connues, '
         f'{result.internal} internes. <a href="/transactions">Voir les opérations</a>.</p>'
         + (f'<ul class="alert">{warnings}</ul>' if warnings else "")

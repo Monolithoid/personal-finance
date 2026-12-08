@@ -24,11 +24,11 @@ def test_cli_end_to_end_never_prints_bank_references(monkeypatch, tmp_path, caps
     assert (tmp_path / "data" / "finance.sqlite").exists()
 
 
-def test_cli_csv_without_profile_fails_cleanly(monkeypatch, tmp_path, capsys):
+def test_cli_csv_without_account_fails_cleanly(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("PERSONAL_FINANCE_DATA", str(tmp_path / "data"))
     f = synth.write(tmp_path / "a.csv", synth.account_csv(synth.CHECKING_CSV), "latin-1")
     assert main(["import", str(f)]) == 1
-    assert "profile" in capsys.readouterr().err
+    assert "account label" in capsys.readouterr().err
 
 
 def test_cli_refuses_data_dir_inside_a_git_repository(monkeypatch, tmp_path, capsys):

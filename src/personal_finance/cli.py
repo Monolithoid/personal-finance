@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("import", help="import an OFX file or a CSV export")
     p.add_argument("file")
-    p.add_argument("--profile", help=f"CSV profile ({', '.join(list_profiles())})")
+    p.add_argument("--profile", help=f"CSV profile ({', '.join(list_profiles())}); default: recognised from the columns")
     p.add_argument("--account", help="account label (required for CSV; created if missing)")
 
     sub.add_parser("accounts", help="list accounts")
@@ -48,7 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         conn = connect()
         if args.cmd == "import":
-            r = service.import_file(conn, args.file, profile=args.profile, account=args.account)
+            client = llm.OpenAI() if llm.configured() else None
+            r = service.import_file(conn, args.file, profile=args.profile, account=args.account, client=client)
+            if r.learned:
+                print("new CSV layout: " + ", ".join(f"{k}={v}" for k, v in r.learned.items()))
             print(f"inserted {r.inserted}, already known {r.merged}, internal {r.internal}")
             for w in r.warnings:
                 print(f"warning: {w}")

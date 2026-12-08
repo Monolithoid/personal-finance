@@ -1,6 +1,5 @@
 {
   "name": "credit-mutuel-card",
-  "title": "Crédit Mutuel : carte",
   "bank": "Crédit Mutuel",
   "description": "Credit Mutuel deferred-debit card CSV export (generic column layout).",
   "kind": "card",

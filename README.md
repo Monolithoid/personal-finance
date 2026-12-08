@@ -21,9 +21,9 @@ export PERSONAL_FINANCE_DATA=~/finance-data   # outside the repository
 
 # OFX (accounts and cards are detected; the label is yours)
 personal-finance import export.ofx --account main
-# CSV exports need a profile and the account they belong to
-personal-finance import account.csv --profile credit-mutuel-account --account main
-personal-finance import cards.csv   --profile credit-mutuel-card    --account main
+# CSV exports need the account they belong to; their columns are recognised
+personal-finance import account.csv --account main
+personal-finance import cards.csv   --account main
 
 personal-finance accounts
 personal-finance list --since 2026-01-01
@@ -214,14 +214,20 @@ personal-finance evaluate --mine          # on your own choices: typed, then acc
 ### Known limits
 
 - If a bank regenerates OFX operation ids on every download, two overlapping OFX exports cannot be matched by id; import them through the CSV profile too, or avoid overlapping ranges.
-- Only the Credit Mutuel CSV layouts are shipped so far.
+- A CSV layout learned by the AI advisor is checked against the operations of the same period; with none in common it cannot be checked.
 
-## Profiles
+## CSV layouts
 
-Nothing about a bank is written in the code: a profile (`src/personal_finance/profiles/*.json`)
-describes one CSV layout (title, encoding, delimiter, date format, decimal separator, column
-names) and, in `settlement_label_prefixes`, how the bank labels the debit of a deferred-debit
-card statement (these prefixes also apply to OFX files). For another bank, add a file of the
-same shape there, or in `$PERSONAL_FINANCE_DATA/profiles/` without rebuilding.
+Nothing about a bank is written in the code. A CSV file is read with:
+
+1. a layout already known, recognised by its column names: a profile
+   (`src/personal_finance/profiles/*.json`, or `$PERSONAL_FINANCE_DATA/profiles/`) or one
+   learned earlier;
+2. otherwise the AI advisor, asked once: it receives the first lines of the file (IBANs, card
+   numbers, e-mails and long numbers masked) and names the columns. The answer is kept in the
+   ledger only if the file can be read with it and agrees with the operations already known.
+
+A profile also gives, in `settlement_label_prefixes`, how a bank labels the debit of a
+deferred-debit card statement (these prefixes apply to OFX files and learned layouts too).
 
 License: MIT.

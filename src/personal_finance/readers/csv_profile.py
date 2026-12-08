@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import os
 import re
@@ -16,6 +17,8 @@ from ..money import parse_amount_cents
 from ..store import ENV_DATA_DIR, root_dir
 
 _MASKED_CARD = re.compile(r"[X*]{4,}\w+")
+_CURRENCY = re.compile(r"€|EUR")
+HEADER_WITHIN = 30  # lines in which the column names must appear
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,7 @@ class Profile:
     decimal_separator: str
     columns: dict[str, str]
     settlement_label_prefixes: tuple[str, ...] = ()
-    title: str = ""  # shown to the owner
+    invert_amounts: bool = False  # the file writes spending as positive amounts
     bank: str = ""  # name given to the accounts imported with this layout
 
 
@@ -60,7 +63,7 @@ def load_profile(name_or_path: str) -> Profile:
             decimal_separator=data.get("decimal_separator", ","),
             columns=dict(data["columns"]),
             settlement_label_prefixes=tuple(data.get("settlement_label_prefixes", ())),
-            title=data.get("title", ""),
+            invert_amounts=bool(data.get("invert_amounts", False)),
             bank=str(data.get("bank", "")),
         )
     except (KeyError, TypeError, AttributeError, ValueError):
@@ -71,7 +74,7 @@ def list_profiles() -> list[str]:
     return sorted(_files())
 
 
-def _usable() -> list[Profile]:
+def usable_profiles() -> list[Profile]:
     found = []
     for name in list_profiles():
         try:
@@ -81,58 +84,74 @@ def _usable() -> list[Profile]:
     return found
 
 
-def profile_titles() -> dict[str, str]:
-    return {name: name for name in list_profiles()} | {p.name: p.title or p.name for p in _usable()}
-
-
 def settlement_prefixes() -> tuple[str, ...]:
     """How the known banks label the debit of a card statement, for files (OFX) that
     carry no layout of their own."""
-    return tuple(sorted({prefix for p in _usable() for prefix in p.settlement_label_prefixes}))
+    return tuple(sorted({prefix for p in usable_profiles() for prefix in p.settlement_label_prefixes}))
 
 
 def _iso(text: str, fmt: str) -> str:
     return datetime.strptime(text.strip(), fmt).date().isoformat()
 
 
+def decode(path: Path, encoding: str) -> str:
+    """The text of a file; 'auto' tries UTF-8, then the usual Windows encoding."""
+    data = Path(path).read_bytes()
+    if encoding != "auto":
+        return data.decode(encoding)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252")
+
+
+def rows_of(text: str, delimiter: str) -> list[list[str]]:
+    try:
+        return [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)]
+    except csv.Error:
+        raise ValueError("unreadable CSV file") from None
+
+
+def header_row(rows: list[list[str]], names) -> int | None:
+    """Where the column names are: some banks write a few lines about the account first."""
+    return next((i for i, row in enumerate(rows[:HEADER_WITHIN]) if set(names) <= set(row)), None)
+
+
 def read_csv(path: Path, profile: Profile) -> list[RawAccount]:
     """Read a CSV export. Card exports are split per masked card number."""
     cols = profile.columns
-    with open(path, encoding=profile.encoding, newline="") as fh:
-        reader = csv.DictReader(fh, delimiter=profile.delimiter)
-        missing = [c for c in cols.values() if c not in (reader.fieldnames or [])]
-        if missing:
-            raise ValueError(
-                f"CSV does not match profile {profile.name}: {len(missing)} expected column(s) missing"
+    rows = rows_of(decode(path, profile.encoding), profile.delimiter)
+    start = header_row(rows, cols.values())
+    if start is None:
+        missing = [c for c in cols.values() if c not in (rows[0] if rows else [])]
+        raise ValueError(f"CSV does not match profile {profile.name}: {len(missing)} expected column(s) missing")
+    header = rows[start]
+    groups: dict[str | None, RawAccount] = {}
+    for line_no, cells in enumerate(rows[start + 1 :], start=start + 2):
+        row = dict(zip(header, cells))
+        get = lambda key: row.get(cols[key], "") if key in cols else ""  # noqa: E731
+        money = lambda key: parse_amount_cents(_CURRENCY.sub("", get(key)), profile.decimal_separator)  # noqa: E731
+        if not get("date"):
+            continue
+        try:
+            # a debit is money going out, whether or not the bank writes the minus sign
+            amount = money("amount") - abs(money("debit")) + money("credit")
+            tx = RawTransaction(
+                date=_iso(get("date"), profile.date_format),
+                value_date=_iso(get("value_date"), profile.date_format) if get("value_date") else None,
+                label=get("label"),
+                amount_cents=-amount if profile.invert_amounts else amount,
+                category=get("category") or None,
+                subcategory=get("subcategory") or None,
+                balance_cents=money("balance") if get("balance") else None,
             )
-        groups: dict[str | None, RawAccount] = {}
-        for line_no, row in enumerate(reader, start=2):
-            get = lambda key: (row.get(cols[key]) or "").strip() if key in cols else ""  # noqa: E731
-            if not get("date"):
-                continue
-            try:
-                amount = parse_amount_cents(get("debit"), profile.decimal_separator) + parse_amount_cents(
-                    get("credit"), profile.decimal_separator
-                )
-                balance_raw = get("balance")
-                tx = RawTransaction(
-                    date=_iso(get("date"), profile.date_format),
-                    value_date=_iso(get("value_date"), profile.date_format) if get("value_date") else None,
-                    label=get("label"),
-                    amount_cents=amount,
-                    category=get("category") or None,
-                    subcategory=get("subcategory") or None,
-                    balance_cents=parse_amount_cents(balance_raw, profile.decimal_separator)
-                    if balance_raw
-                    else None,
-                )
-            except ValueError:
-                raise ValueError(f"line {line_no}: invalid date or amount for profile {profile.name}") from None
-            ref = None
-            if profile.kind == CARD and "card" in cols:
-                m = _MASKED_CARD.search(get("card"))
-                ref = m.group(0) if m else None
-            groups.setdefault(ref, RawAccount(kind=profile.kind, ref=ref, bank=profile.bank or None)).transactions.append(tx)
+        except ValueError:
+            raise ValueError(f"line {line_no}: invalid date or amount for profile {profile.name}") from None
+        ref = None
+        if profile.kind == CARD and "card" in cols:
+            m = _MASKED_CARD.search(get("card"))
+            ref = m.group(0) if m else None
+        groups.setdefault(ref, RawAccount(kind=profile.kind, ref=ref, bank=profile.bank or None)).transactions.append(tx)
     return list(groups.values())
 
 

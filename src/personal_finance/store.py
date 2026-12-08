@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS imports (
     inserted    INTEGER NOT NULL,
     merged      INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS csv_layouts (    -- CSV layouts learned from the LLM
+    header TEXT PRIMARY KEY,              -- column names, as JSON
+    layout TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (       -- private notes of the owner
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL
