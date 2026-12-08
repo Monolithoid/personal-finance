@@ -16,6 +16,7 @@ OWNER = "owner@gmail.com"
 
 @pytest.fixture
 def data(monkeypatch, tmp_path):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setenv("PERSONAL_FINANCE_DATA", str(tmp_path))
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "invented-client-id")
     monkeypatch.setenv("ALLOWED_EMAIL", OWNER)
@@ -93,11 +94,9 @@ def test_uploaded_file_name_is_not_shown_or_stored(client, data):
     "name, fields, reason",
     [
         ("x.txt", {}, "seuls les fichiers .ofx et .csv"),
-        ("x.csv", {"account": "main"}, "choisissez le format"),
-        ("x.csv", {"profile": "/etc/passwd.json", "account": "main"}, "choisissez le format"),
-        ("x.csv", {"profile": "credit-mutuel-account"}, "importez d’abord"),
+        ("x.csv", {}, "importez d’abord"),
         ("x.ofx", {"account": "a" * 41}, "au plus 40"),
-        ("x.csv", {"profile": "credit-mutuel-account", "account": "main"}, "ne correspond pas"),
+        ("x.csv", {"account": "main"}, "format CSV inconnu"),
         ("x.ofx", {}, "aucune opération trouvée"),
     ],
 )

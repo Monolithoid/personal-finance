@@ -1,6 +1,5 @@
 {
   "name": "credit-mutuel-account",
-  "title": "Crédit Mutuel : compte",
   "bank": "Crédit Mutuel",
   "description": "Credit Mutuel current account CSV export (generic column layout).",
   "kind": "checking",

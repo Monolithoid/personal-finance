@@ -11,6 +11,7 @@ import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from . import layouts
 from .importer import import_raw_accounts
 from .models import ImportResult
 from .readers.csv_profile import check_balance_chain, load_profile, read_csv, settlement_prefixes
@@ -49,18 +50,35 @@ def import_file(
     *,
     profile: str | None = None,
     account: str | None = None,
+    client=None,
 ) -> ImportResult:
-    """Import an OFX file (profile=None, detected by extension) or a CSV with a profile."""
+    """Import an OFX file (detected by extension) or a CSV.
+
+    The layout of a CSV is the profile given, else the one recognised from its columns,
+    else the one `client` (the AI advisor) reads from its first lines."""
     path = Path(path)
+    learned = None
     if path.suffix.lower() == ".ofx":
         raw, prefixes, fmt = read_ofx(path), settlement_prefixes(), "ofx"
     else:
-        if not profile:
-            raise ValueError("a CSV import needs a profile (see list_profiles)")
         if not account:
             raise ValueError("a CSV import needs an account label (CSV has no account reference)")
-        prof = load_profile(profile)
-        raw, prefixes, fmt = read_csv(path, prof), prof.settlement_label_prefixes, prof.name
+        prof = load_profile(profile) if profile else layouts.known(conn, path)
+        if prof is None:
+            if client is None:
+                raise ValueError("unknown CSV layout")
+            prof = learned = layouts.learn(path, client)
+        try:
+            raw = read_csv(path, prof)
+        except ValueError:
+            if learned:
+                raise ValueError(layouts.UNREADABLE) from None
+            raise
+        # a learned layout says nothing of card statements: what the known banks write applies
+        prefixes = settlement_prefixes() if prof.name == layouts.LEARNED else prof.settlement_label_prefixes
+        fmt = prof.name
+        if learned and not _agrees_with_ledger(conn, account, raw):
+            raise ValueError(layouts.UNREADABLE)
     if not any(acc.transactions for acc in raw):
         # before any write: not an import, so the export reminder must not be reset
         raise ValueError("no operation found in this file")
@@ -68,12 +86,37 @@ def import_file(
     if fmt != "ofx":
         for acc in raw:
             result.warnings.extend(check_balance_chain(acc.transactions))
+    if learned:
+        layouts.remember(conn, path, learned)
+        result.learned = dict(learned.columns)
     conn.execute(
         "INSERT INTO imports (format, inserted, merged) VALUES (?, ?, ?)",
         (fmt, result.inserted, result.merged),
     )
     conn.commit()
     return result
+
+
+def _agrees_with_ledger(conn: sqlite3.Connection, account: str, raw: list) -> bool:
+    """Whether a file read with a new layout shows the operations already known. A wrong
+    date or sign would add every operation a second time."""
+    for acc in raw:
+        owner = "p.label = ? AND a.kind = 'card'" if acc.kind == "card" else "a.label = ?"
+        known = {
+            (r["date"], r["amount_cents"])
+            for r in conn.execute(
+                f"""SELECT t.date, t.amount_cents FROM transactions t JOIN accounts a ON a.id = t.account_id
+                    LEFT JOIN accounts p ON p.id = a.parent_id WHERE {owner}""",
+                (account,),
+            )
+        }
+        if not known:
+            continue
+        first, last = min(known)[0], max(known)[0]
+        shared = [t for t in acc.transactions if first <= t.date <= last]
+        if len(shared) >= 3 and 2 * sum((t.date, t.amount_cents) in known for t in shared) < len(shared):
+            return False
+    return not raw or any(t.amount_cents for acc in raw for t in acc.transactions)
 
 
 def list_accounts(conn: sqlite3.Connection) -> list[dict]:

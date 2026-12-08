@@ -41,6 +41,8 @@ class ImportResult:
     internal: int = 0  # flagged as internal (card settlement)
     warnings: list[str] = field(default_factory=list)
 
+    learned: dict[str, str] = field(default_factory=dict)  # columns of a layout just learned
+
     def add(self, other: ImportResult) -> None:
         self.inserted += other.inserted
         self.merged += other.merged
