@@ -413,7 +413,7 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
         ],
         "recurring": [
             {"label": scrub(r.label), "category": r.category, "every_months": r.months, "amount": _euros(r.amount_cents),
-             "kind": r.kind, "administrative_survival": r.survival}
+             "administrative_survival": r.survival}
             for r in s.recurring[:MAX_RECURRING]
         ],
     }

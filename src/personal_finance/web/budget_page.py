@@ -10,7 +10,7 @@ from statistics import median
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import budget, fixed, llm, service
+from .. import budget, llm, service, survival
 from ..store import connect
 from . import advisor
 from .budget_charts import balance_chart, months_chart, split_bars
@@ -19,10 +19,6 @@ from .french import day, euros, month
 from .layout import page
 
 CADENCE = {1: "tous les mois", 3: "tous les trimestres", 12: "tous les ans"}
-
-KINDS = {"subscription": "Abonnements", "housing": "Loyer et logement", "loan": "Crédits et emprunts",
-         "insurance": "Assurances", "tax": "Impôts et taxes", "other": "Autre"}
-UNSORTED = "À classer"
 
 router = APIRouter()
 
@@ -100,68 +96,25 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
     )
 
 
-def _choice(r: budget.Recurring) -> list[tuple[str, str]]:
-    """The two cells where the owner says what a debit is, filled with the proposal when
-    nothing was said yet."""
-    proposed = bool(r.proposed_kind) and not r.kind and not r.survival
-    kind = r.proposed_kind if proposed else r.kind
-    survival = r.proposed_survival if proposed else r.survival
-    options = "".join(
-        f'<option value="{value}"{" selected" if value == (kind or "") else ""}>{name}</option>'
-        for value, name in (("", UNSORTED), *KINDS.items())
-    )
-    note = "<br><small>proposé, à enregistrer</small>" if proposed else ""
-    name = escape(r.label)
-    ties = " ".join(fixed.SURVIVAL_KINDS)
-    return [
-        (f'<input type="hidden" name="key" value="{r.key}">'
-         f'<select name="kind" aria-label="Type : {name}" data-ties="{ties}">{options}</select>{note}', ""),
-        (f'<input type="checkbox" name="survival" value="{r.key}" aria-label="Survie administrative : {name}"'
-         f'{" checked" if survival else ""}>', ""),
-    ]
-
-
-def _debits(items: list[budget.Recurring], palette: Palette) -> str:
-    """The recurring debits, one table per kind, in a form to sort them."""
-    head = [("Libellé", False), ("Catégorie", False), ("Compte", False), ("Rythme", False), ("Dernière", False),
-            ("Montant", True), ("Par mois", True), ("Type", False), ("Survie administrative", False)]
-    tables, summary = "", []
-    for kind, title in (*KINDS.items(), (None, UNSORTED)):
-        group = [r for r in items if r.kind == kind]
-        if not group:
-            continue
-        monthly = -sum(r.monthly_cents for r in group)
-        yearly = -sum(r.amount_cents * (12 // r.months) for r in group)
-        survival = -sum(r.monthly_cents for r in group if r.survival)
-        summary.append((title, monthly, yearly, survival))
-        rows = [
-            [(escape(r.label), ""), _category(r.category, palette), (escape(r.account), ""),
-             (CADENCE[r.months], "nowrap"), (escape(day(r.last.isoformat())), "nowrap"), _money(r.amount_cents),
-             _money(r.monthly_cents), *_choice(r)]
-            for r in group
-        ]
-        tables += f"<h3>{title} : {euros(monthly)} par mois, {euros(yearly)} par an</h3>{_table(head, rows)}"
-    totals = [sum(line[i] for line in summary) for i in (1, 2, 3)]
-    cells = lambda values: [(euros(v), "amount") for v in values]  # noqa: E731
-    overview = _table(
-        [("Type", False), ("Par mois", True), ("Par an", True), ("Dont survie, par mois", True)],
-        [[(title, ""), *cells(values)] for title, *values in summary],
-        [("TOTAL", ""), *cells(totals)],
-    )
-    return (
-        f'{overview}<form class="decide" method="post" action="/budget/recurring">{tables}'
-        '<p><button class="primary">Enregistrer les types</button></p></form>'
-    )
+def _tick(r: budget.Recurring) -> tuple[str, str]:
+    """Where the owner marks a debit, ticked in advance by a waiting proposal."""
+    if r.amount_cents > 0:
+        return "", ""
+    note = " <small>proposé, à enregistrer</small>" if r.proposed_survival else ""
+    return (f'<input type="hidden" name="key" value="{r.key}">'
+            f'<input type="checkbox" name="survival" value="{r.key}" aria-label="Survie administrative : {escape(r.label)}"'
+            f'{" checked" if r.survival or r.proposed_survival else ""}>{note}', "")
 
 
 def _propose(items: list[budget.Recurring]) -> str:
-    if not llm.configured() or not fixed.unsorted(items):
+    if not llm.configured() or not survival.unmarked(items):
         return ""
     return (
-        '<form class="run" method="post" action="/budget/recurring/ask" data-wait>'
-        f'<p><button{advisor.disabled()}>Proposer les types avec le Conseiller IA</button></p>{advisor.reminder()}'
-        '<p class="muted">Envoyés : les prélèvements à classer (libellés sans chiffres ni références, catégorie, '
-        "rythme, montant) et votre profil.</p>"
+        '<form class="run" method="post" action="/budget/survival/ask" data-wait>'
+        f'<p><button{advisor.disabled()}>Proposer la survie administrative avec le Conseiller IA</button></p>'
+        f"{advisor.reminder()}"
+        '<p class="muted">Envoyés : les prélèvements pas encore examinés (libellés sans chiffres ni références, '
+        "catégorie, rythme, montant) et votre profil.</p>"
         '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
         "Demande en cours. Gardez cette page ouverte.</p></form>"
     )
@@ -171,29 +124,46 @@ def _recurring(items: list[budget.Recurring], palette: Palette) -> str:
     if not items:
         return ('<section class="panel" id="recurring"><h2>Ce qui revient régulièrement</h2>'
                 "<p>Rien de détecté pour l’instant (il faut quelques mois d’opérations).</p></section>")
-    income = [r for r in items if r.amount_cents > 0]
-    debits = [r for r in items if r.amount_cents < 0]
-    coming = sum(r.monthly_cents for r in income)
-    going = -sum(r.monthly_cents for r in debits)
-    survival = -sum(r.monthly_cents for r in debits if r.survival)
-    told = f"Par mois : {euros(coming)} d’entrées, {euros(going)} de sorties"
-    if survival:
-        told += (f", dont {euros(survival)} de survie administrative. Entrées récurrentes moins survie "
-                 f"administrative : {euros(coming - survival, plus=True)}")
-    received = ""
-    if income:
-        rows = [
-            [(escape(r.label), ""), _category(r.category, palette), (escape(r.account), ""), (CADENCE[r.months], "nowrap"),
-             (escape(day(r.last.isoformat())), "nowrap"), _money(r.amount_cents), _money(r.monthly_cents)]
-            for r in income
-        ]
-        head = [("Libellé", False), ("Catégorie", False), ("Compte", False), ("Rythme", False), ("Dernière", False),
-                ("Montant", True), ("Par mois", True)]
-        received = f"<h3>Entrées</h3>{_table(head, rows)}"
+    rows = [
+        [(escape(r.label), ""), _category(r.category, palette), (escape(r.account), ""), (CADENCE[r.months], "nowrap"),
+         (escape(day(r.last.isoformat())), "nowrap"), _money(r.amount_cents), _money(r.monthly_cents), _tick(r)]
+        for r in items
+    ]
+    income = sum(r.monthly_cents for r in items if r.amount_cents > 0)
+    debit = -sum(r.monthly_cents for r in items if r.amount_cents < 0)
+    kept = -sum(r.monthly_cents for r in items if r.survival and r.amount_cents < 0)
+    told = f"Par mois : {euros(income)} d’entrées, {euros(debit)} de sorties"
+    if kept:
+        told += (f", dont {euros(kept)} de survie administrative. Entrées récurrentes moins survie "
+                 f"administrative : {euros(income - kept, plus=True)}")
+    head = [("Libellé", False), ("Catégorie", False), ("Compte", False), ("Rythme", False), ("Dernière", False), ("Montant", True),
+            ("Par mois", True), ("Survie administrative", False)]
+    # amounts of different paces do not add up: only the monthly column is totalled
+    total = [("TOTAL", ""), *[("", "")] * 5, _money(sum(r.monthly_cents for r in items)), ("", "")]
     return (
         '<section class="panel decide" id="recurring"><h2>Ce qui revient régulièrement</h2>'
-        f'<p>{told}.</p>{_propose(items) if debits else ""}{_debits(debits, palette) if debits else ""}{received}</section>'
+        f"<p>{told}.</p>{_propose(items)}"
+        f'<form class="decide" method="post" action="/budget/survival">{_table(head, rows, total)}'
+        '<p><button class="primary">Enregistrer la survie administrative</button></p></form></section>'
     )
+
+
+def _subscriptions(items: list[budget.Subscription]) -> str:
+    title = '<section class="panel"><h2>Abonnements</h2>'
+    told = ('<p class="muted">Ce qui est classé « abonnement » (catégorie ou sous-catégorie), payé sur les '
+            "12 derniers mois importés.</p>")
+    if not items:
+        return f"{title}{told}<p>Aucun.</p></section>"
+    total = sum(s.total_cents for s in items)
+    rows = [
+        [(escape(s.label), ""), (escape(s.category), ""), (escape(s.account), ""),
+         (escape(day(s.last.isoformat())), "nowrap"), _money(s.last_cents), (str(s.count), "amount"), _money(s.total_cents)]
+        for s in items
+    ]
+    head = [("Libellé", False), ("Classé", False), ("Compte", False), ("Dernier", False), ("Montant", True),
+            ("Paiements", True), ("Sur 12 mois", True)]
+    foot = [("TOTAL", ""), *[("", "")] * 5, _money(total)]
+    return f"{title}{told}{_table(head, rows, foot)}</section>"
 
 
 def _charges(used: list[str], charges: list[budget.Charge]) -> str:
@@ -248,10 +218,11 @@ def _page(notice: str = "", status: int = 200) -> HTMLResponse:
         months = budget.months_overview(conn)
         used, charges = budget.usual_charges(conn, items)
         palette = Palette(*service.category_ranking(conn))
+        subscribed = budget.subscriptions(conn)
     everyday = sum(c.everyday_cents for c in charges) if used else None
     body = (notice + _projection(projection, due, palette, everyday) + _charges(used, charges)
-            + _months(months) + _recurring(items, palette)
-            + '<script src="/static/wait.js" defer></script><script src="/static/survival.js" defer></script>')
+            + _months(months) + _recurring(items, palette) + _subscriptions(subscribed)
+            + '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Budget", body, "/budget"), status_code=status)
 
 
@@ -261,23 +232,17 @@ def _refused(text: str, status: int = 400) -> HTMLResponse:
 
 @router.get("/budget", response_class=HTMLResponse)
 def show(saved: str = "") -> HTMLResponse:
-    return _page('<p class="notice toast" role="status">Types enregistrés.</p>' if saved else "")
+    return _page('<p class="notice toast" role="status">Survie administrative enregistrée.</p>' if saved else "")
 
 
-@router.post("/budget/recurring")
-def sort(key: list[str] = Form([]), kind: list[str] = Form([]), survival: list[str] = Form([])) -> Response:
-    if len(key) != len(kind):
-        return _refused("Formulaire incomplet.")
-    ticked = set(survival)
+@router.post("/budget/survival")
+def mark(key: list[str] = Form([]), ticked: list[str] = Form([], alias="survival")) -> Response:
     with closing(connect()) as conn:
-        try:
-            fixed.save(conn, {k: (v, k in ticked) for k, v in zip(key, kind)})
-        except ValueError:
-            return _refused("Type inconnu : rien n’a été enregistré.")
+        survival.save(conn, {k: k in set(ticked) for k in key})
     return RedirectResponse("/budget?saved=1#recurring", status_code=303)
 
 
-@router.post("/budget/recurring/ask", response_class=HTMLResponse)
+@router.post("/budget/survival/ask", response_class=HTMLResponse)
 def ask() -> HTMLResponse:
     if not llm.configured():
         return _refused("Conseiller IA non configuré.")
@@ -288,11 +253,11 @@ def ask() -> HTMLResponse:
     try:
         with closing(connect()) as conn:
             try:
-                count = fixed.propose(conn, advisor.Metered())
+                count = survival.propose(conn, advisor.Metered())
             except llm.LLMError:
                 return _refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                 "(clé, modèle ou réseau à vérifier).", 502)
     finally:
         advisor.RUNNING.release()
-    return _page(f'<p class="notice" role="status">{count} types proposés, plus bas dans « À classer » : '
-                 "vérifiez-les puis enregistrez.</p>")
+    return _page(f'<p class="notice" role="status">{count} prélèvements proposés, cochés dans '
+                 '<a href="#recurring">Ce qui revient régulièrement</a> : vérifiez puis enregistrez.</p>')

@@ -69,8 +69,6 @@ a.column[aria-current] .value { color: var(--text); font-weight: 600; }
 .over { background: var(--red); fill: var(--red); }
 .survival { background: var(--red); fill: var(--red); }
 .bars .survive { grid-column: 2 / -1; display: grid; gap: .15rem; padding-bottom: .35rem; }
-h3 { margin: .5rem 0 0; font-size: .95rem; }
-td select { min-height: 36px; }
 /* budget charts */
 .panel > .muted + .bars, .panel > .muted + .scroll { margin-top: 1rem; }
 .timeline { display: flex; justify-content: space-around; gap: .75rem; }

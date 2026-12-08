@@ -40,10 +40,9 @@ class Recurring:
     count: int
     category: str | None
     key: str = ""  # names it in a form
-    kind: str | None = None  # chosen by the owner (fixed.KINDS)
     survival: bool = False  # "administrative survival", chosen by the owner
-    proposed_kind: str | None = None  # of the LLM, waiting
-    proposed_survival: bool = False
+    marked: bool = False  # something was already said or proposed about it
+    proposed_survival: bool = False  # of the LLM, waiting
 
     @property
     def monthly_cents(self) -> int:
@@ -94,6 +93,43 @@ def add_months(day: date, months: int) -> date:
 def alike(label: str, amount_cents: int) -> tuple[str, bool]:
     words, credit = label_key({"label": label, "amount_cents": amount_cents})
     return " ".join(w for w in words.split() if w not in _MONTH_WORDS), credit
+
+
+@dataclass(frozen=True)
+class Subscription:
+    label: str  # of the latest payment
+    account: str
+    category: str  # as filed, with its subcategory
+    last: date
+    last_cents: int  # debit < 0
+    count: int  # payments over the year
+    total_cents: int  # debit < 0, over the year
+
+
+def subscriptions(conn: sqlite3.Connection) -> list[Subscription]:
+    """What was paid over the latest twelve months under a category or subcategory naming a
+    subscription ("abonnement"), per alike label, the most expensive first."""
+    latest = conn.execute("SELECT MAX(date) FROM transactions").fetchone()[0]
+    if latest is None:
+        return []
+    rows = conn.execute(
+        """SELECT t.date, t.label, t.amount_cents, t.category, t.subcategory, t.account_id, a.label AS account
+           FROM transactions t JOIN accounts a ON a.id = t.account_id
+           WHERE t.is_internal = 0 AND t.amount_cents < 0 AND t.date > ? ORDER BY t.date, t.id""",
+        (add_months(date.fromisoformat(latest), -12).isoformat(),),
+    )
+    groups: dict[tuple[int, str], list[sqlite3.Row]] = {}
+    for r in rows:
+        if "abonnement" in f'{r["category"]} {r["subcategory"]}'.casefold():
+            words = alike(r["label"], r["amount_cents"])[0] or r["label"]
+            groups.setdefault((r["account_id"], words), []).append(r)
+    found = []
+    for ops in groups.values():
+        o = ops[-1]
+        filed = " · ".join(filter(None, (o["category"], o["subcategory"])))
+        found.append(Subscription(o["label"], o["account"], filed, date.fromisoformat(o["date"]), o["amount_cents"],
+                                  len(ops), sum(x["amount_cents"] for x in ops)))
+    return sorted(found, key=lambda s: (s.total_cents, s.label))
 
 
 def mark_key(account_id: int, words: str) -> str:
@@ -157,8 +193,8 @@ def recurring(conn: sqlite3.Connection) -> list[Recurring]:
             o = ops[-1]
             mark = None if credit else marks.get((account_id, words))
             said = {} if mark is None else {
-                "kind": mark["kind"], "survival": bool(mark["survival"]),
-                "proposed_kind": mark["proposed_kind"], "proposed_survival": bool(mark["proposed_survival"]),
+                "marked": True, "survival": bool(mark["survival"]),
+                "proposed_survival": bool(mark["proposed_survival"]),
             }
             found.append(Recurring(o["label"], o["account"], o["kind"] == "card", months, usual, last,
                                    add_months(last, months), len(ops), o["category"],

@@ -71,10 +71,8 @@ CREATE TABLE IF NOT EXISTS settings (       -- private notes of the owner
 CREATE TABLE IF NOT EXISTS recurring_marks (  -- what the owner says of a recurring debit
     account_id        INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     words             TEXT NOT NULL,        -- what makes its operations alike (budget.alike)
-    kind              TEXT,                 -- a key of fixed.KINDS
     survival          INTEGER NOT NULL DEFAULT 0,  -- "administrative survival": cannot be cut
-    proposed_kind     TEXT,                 -- of the LLM, waiting
-    proposed_survival INTEGER,
+    proposed_survival INTEGER,              -- of the LLM, waiting
     PRIMARY KEY (account_id, words)
 );
 CREATE TABLE IF NOT EXISTS checks (         -- movements flagged by checks.py
