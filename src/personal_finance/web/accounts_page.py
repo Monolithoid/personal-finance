@@ -148,7 +148,7 @@ def _month_panel(
         f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
         "<button>Afficher</button></form>"
         f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
-        + (f'<p class="muted">Dont survie administrative : {euros(sum(survival.values()))} (barres rouges).</p>'
+        + (f'<p class="muted">Dont survie administrative : {euros(sum(survival.values()))} (trait rouge sur les barres).</p>'
            if survival else "") +
         '<p class="muted">Cliquez sur une catégorie pour voir ses opérations du mois.</p>'
         f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen), survival)}{_targets_note(by_month[chosen], targets)}</section>"

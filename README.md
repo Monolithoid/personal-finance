@@ -98,7 +98,7 @@ The site is in French (code and documentation stay in English).
   except internal transfers; moves to savings count if present.
 - **Budget**: each recurring debit can be marked **administrative survival** (what cannot be cut). The
   AI advisor can propose which ones on request (debits not yet examined, scrubbed, and your profile);
-  nothing counts until you save. Survival shows in red in the usual month and under each category of the
+  nothing counts until you save. Survival shows in red in the usual month and as a mark on each category bar of the
   month on the accounts page. A subscriptions view lists, over the latest twelve months, what is filed
   under a category or subcategory containing "abonnement". Also: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited

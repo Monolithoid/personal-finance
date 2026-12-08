@@ -68,7 +68,6 @@ a.column[aria-current] .value { color: var(--text); font-weight: 600; }
 .left { background: #414959; fill: #414959; }
 .over { background: var(--red); fill: var(--red); }
 .survival { background: var(--red); fill: var(--red); }
-.bars .survive { grid-column: 2; display: grid; gap: .15rem; padding-bottom: .35rem; }
 /* budget charts */
 .panel > .muted + .bars, .panel > .muted + .scroll { margin-top: 1rem; }
 .timeline { display: flex; justify-content: space-around; gap: .75rem; }

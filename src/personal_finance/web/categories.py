@@ -99,7 +99,7 @@ def category_bars(
     left of it or by how much it is passed, one per other hue, and the rest as "Autres",
     whose categories are listed under it. `link` gives the address of the operations of a
     category (None: those without one). `survival`: the part of each category that is
-    administrative survival, drawn as a thin red bar under it."""
+    administrative survival, shown by a red upright mark on its bar."""
     survival = survival or {}
     shown = {name: palette.css(name) for name in targets}
     shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
@@ -117,7 +117,7 @@ def category_bars(
             return ""
         gap = ' transform="translate(2)"' if start else ""
         return (f'<rect class="{css}" x="{start * 100 / biggest:.1f}%" width="{cents * 100 / biggest:.1f}%" '
-                f'height="12" rx="3"{gap}><title>{escape(told)}</title></rect>')
+                f'y="3" height="12" rx="3"{gap}><title>{escape(told)}</title></rect>')
 
     items = ""
     for name, css, spent, target in rows:
@@ -132,13 +132,13 @@ def category_bars(
         kept = survival.get(name, 0)
         if name == "Autres" and name not in shown:
             kept = sum(cents for key, cents in survival.items() if key not in shown)
-        if kept:
+        if kept:  # drawn last, taller than the bar so that it shows on any colour
             told = f"Survie administrative {euros(kept)}"
-            note += (f'<span class="survive"><svg width="100%" height="4" aria-hidden="true">'
-                     f'<rect class="survival" width="{kept * 100 / biggest:.1f}%" height="4" rx="2">'
-                     f"<title>{escape(name)} · {told}</title></rect></svg><small>{told}</small></span>")
+            bar += (f'<rect class="survival" x="{kept * 100 / biggest:.1f}%" width="3" height="18" '
+                    f'transform="translate(-3)"><title>{escape(name)} · {told}</title></rect>')
+            note += f'<small class="goal">{told}</small>'
         line = (f'<span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
-                f'<svg width="100%" height="12" aria-hidden="true">{bar}</svg>'
+                f'<svg width="100%" height="18" aria-hidden="true">{bar}</svg>'
                 f'<span class="amount">{euros(spent)}</span>{note}')
         if name == "Autres" and name not in shown:  # several categories: one link each
             grouped = sorted((k for k in totals if k not in shown), key=lambda k: -totals[k])
