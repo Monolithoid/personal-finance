@@ -1,5 +1,5 @@
 """The accounts page: what is owned, one card per account, money in and out over a year,
-the spending of a chosen month, the balances over time, and renaming an account."""
+the spending of a chosen month, the balances over time, and renaming or deleting an account."""
 
 from __future__ import annotations
 
@@ -174,6 +174,18 @@ def _rename(accounts: list[dict], open_: bool) -> str:
     )
 
 
+def _delete(accounts: list[dict]) -> str:
+    if not accounts:
+        return ""
+    options = "".join(f'<option value="{escape(a["label"])}">{escape(a["label"])}</option>' for a in accounts)
+    return (
+        '<details class="panel"><summary>Supprimer un compte</summary>'
+        '<form class="stack" method="get" action="/accounts/delete">'
+        f'<label>Compte <select name="account">{options}</select></label>'
+        "<button>Voir ce qui serait supprimé</button></form></details>"
+    )
+
+
 def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool = False) -> HTMLResponse:
     with closing(connect()) as conn:
         told = reminder(conn)
@@ -190,15 +202,59 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
         + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette, targets)
-        + _balances(history) + _rename(accounts, renaming)
+        + _balances(history) + _rename(accounts, renaming) + _delete(accounts)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )
     return HTMLResponse(page("Comptes", body, "/"), status_code=status)
 
 
 @router.get("/", response_class=HTMLResponse)
-def show(month: str = "", renamed: str = "") -> HTMLResponse:
-    return _page(month, '<p class="notice" role="status">Compte renommé.</p>' if renamed else "")
+def show(month: str = "", renamed: str = "", deleted: str = "") -> HTMLResponse:
+    told = "Compte renommé." if renamed else "Compte supprimé." if deleted else ""
+    return _page(month, f'<p class="notice" role="status">{told}</p>' if told else "")
+
+
+def _unknown() -> HTMLResponse:
+    return _page(notice='<p class="alert refused" role="alert">Compte inconnu : rien n’a été supprimé.</p>', status=400)
+
+
+@router.get("/accounts/delete", response_class=HTMLResponse)
+def confirm_deletion(account: str = "") -> HTMLResponse:
+    with closing(connect()) as conn:
+        try:
+            lost = service.deletion(conn, account)
+        except ValueError:
+            return _unknown()
+        card = any(a["label"] == account and a["kind"] == "card" for a in service.list_accounts(conn))
+    names = "".join(f"<li>{escape(name)}</li>" for name in lost["accounts"])
+    count = lost["operations"]
+    facts = f"{count} opération{'s' if count > 1 else ''} effacée{'s' if count > 1 else ''}."
+    if lost["for_taxes"]:
+        facts += f" Parmi elles, {lost['for_taxes']} retenue(s) pour les pensions ou les impôts."
+    if card:
+        facts += (" S’il ne reste aucune carte sur son compte, les lignes de relevé de carte comptent de nouveau "
+                  "comme des dépenses ; pour remettre la carte, réimportez aussi le fichier du compte.")
+    body = (
+        f'<section class="panel"><h2>Supprimer « {escape(account)} » ?</h2><ul>{names}</ul><p>{facts}</p>'
+        '<p>Ceci ne s’annule pas : <a href="/backup">faites d’abord une sauvegarde</a>.</p>'
+        '<form class="stack" method="post" action="/accounts/delete">'
+        f'<input type="hidden" name="account" value="{escape(account)}">'
+        '<label class="check"><input type="checkbox" name="sure" value="1" required> Oui, supprimer définitivement</label>'
+        '<button>Supprimer</button></form><p><a href="/">Annuler</a></p></section>'
+    )
+    return HTMLResponse(page("Comptes", body, "/"))
+
+
+@router.post("/accounts/delete")
+def delete(account: str = Form(""), sure: str = Form("")) -> Response:
+    if sure != "1":
+        return RedirectResponse("/", status_code=303)
+    with closing(connect()) as conn:
+        try:
+            checks.delete_account(conn, account)
+        except ValueError:
+            return _unknown()
+    return RedirectResponse("/?deleted=1", status_code=303)
 
 
 @router.post("/accounts/rename")

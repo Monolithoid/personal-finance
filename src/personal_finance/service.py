@@ -237,6 +237,67 @@ def rename_account(conn: sqlite3.Connection, old: str, new: str) -> None:
     conn.commit()
 
 
+def _removed(conn: sqlite3.Connection, account: str) -> list[sqlite3.Row]:
+    """The account and the cards debited from it, cards first. ValueError if unknown."""
+    row = conn.execute("SELECT id FROM accounts WHERE label = ?", (account,)).fetchone()
+    if row is None:
+        raise ValueError("unknown account")
+    return conn.execute(
+        """SELECT id, label, kind, parent_id FROM accounts WHERE id = ? OR parent_id = ?
+           ORDER BY id = ?, id""",
+        (row["id"], row["id"], row["id"]),
+    ).fetchall()
+
+
+def deletion(conn: sqlite3.Connection, account: str) -> dict:
+    """What deleting an account would take with it: the accounts, their operations, and
+    those the owner has confirmed for child support or the tax return."""
+    gone = _removed(conn, account)
+    mine = f"SELECT id FROM transactions WHERE account_id IN ({','.join('?' * len(gone))})"
+    ids = [a["id"] for a in gone]
+    marked = " UNION ".join(
+        f"SELECT transaction_id FROM {table} WHERE status = 'confirmed' AND transaction_id IN ({mine})"
+        for table in ("support", "received_support", "tax_leads")
+    )
+    return {
+        "accounts": [a["label"] for a in gone],
+        "operations": conn.execute(f"SELECT COUNT(*) FROM ({mine})", ids).fetchone()[0],
+        "for_taxes": conn.execute(f"SELECT COUNT(*) FROM ({marked})", ids * 3).fetchone()[0],
+    }
+
+
+def delete_account(conn: sqlite3.Connection, account: str) -> int:
+    """Erase an account, the cards debited from it and their operations. Returns the number
+    of operations erased. ValueError if unknown.
+
+    When the last card of an account goes, the card statement lines of that account count as
+    spending again: nothing else tells what they paid.
+    """
+    gone = _removed(conn, account)
+    erased = 0
+    with conn:
+        for a in gone:
+            ids = [r["id"] for r in conn.execute("SELECT id FROM transactions WHERE account_id = ?", (a["id"],))]
+            # a later import may give these numbers to other operations: forget what was decided
+            conn.executemany(
+                "DELETE FROM checks WHERE substr(key, instr(key, ':') + 1) = ? AND key NOT LIKE 'missing:%'",
+                [(str(i),) for i in ids],
+            )
+            conn.execute("DELETE FROM transactions WHERE account_id = ?", (a["id"],))
+            conn.execute("DELETE FROM accounts WHERE id = ?", (a["id"],))
+            erased += len(ids)
+        target = gone[-1]
+        if target["kind"] == "card":
+            parent = target["parent_id"]
+            if not conn.execute("SELECT 1 FROM accounts WHERE kind = 'card' AND parent_id IS ?", (parent,)).fetchone():
+                conn.execute(
+                    """UPDATE transactions SET is_internal = 0
+                       WHERE is_internal = 1 AND (account_id = ? OR ? IS NULL)""",
+                    (parent, parent),
+                )
+    return erased
+
+
 def _filters(
     account: str | None, since: str | None, until: str | None, category: str | None, text: str | None,
     waiting: bool = False, only: list[int] | None = None,
