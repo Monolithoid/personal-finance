@@ -131,7 +131,9 @@ def _chosen(months: list, asked: str) -> str:
     return asked if asked in dict(months) else months[-1][0]
 
 
-def _month_panel(months: list, income: dict, chosen: str, palette: Palette, targets: dict[str, int]) -> str:
+def _month_panel(
+    months: list, income: dict, chosen: str, palette: Palette, targets: dict[str, int], survival: dict
+) -> str:
     if not months:
         return ""
     by_month = dict(months)
@@ -146,8 +148,10 @@ def _month_panel(months: list, income: dict, chosen: str, palette: Palette, targ
         f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
         "<button>Afficher</button></form>"
         f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
+        + (f'<p class="muted">Dont survie administrative : {euros(sum(survival.values()))} (barres rouges).</p>'
+           if survival else "") +
         '<p class="muted">Cliquez sur une catégorie pour voir ses opérations du mois.</p>'
-        f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen))}{_targets_note(by_month[chosen], targets)}</section>"
+        f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen), survival)}{_targets_note(by_month[chosen], targets)}</section>"
     )
 
 
@@ -198,10 +202,11 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
         income = service.monthly_income(conn)
         history = service.balance_history(conn)
         targets = advice.targets(conn)
-    chosen = _chosen(months, asked)
+        chosen = _chosen(months, asked)
+        survival = budget.survival_spending(conn, chosen)
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette, targets)
+        + spending_charts(months[-12:], income, palette, chosen) + _month_panel(months, income, chosen, palette, targets, survival)
         + _balances(history) + _rename(accounts, renaming) + _delete(accounts)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )
