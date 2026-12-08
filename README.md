@@ -99,7 +99,7 @@ The site is in French (code and documentation stay in English).
 - **Budget**: each recurring debit can be marked **administrative survival** (what cannot be cut). The
   AI advisor can propose which ones on request (debits not yet examined, scrubbed, and your profile);
   nothing counts until you save. Survival shows in red in the usual month and as a mark on each month of the year and on each category bar of the
-  month on the accounts page. A subscriptions view lists, over the latest twelve months, what is filed
+  month (a debit expected that month and not seen yet counts at its usual amount, even on an empty bar) on the accounts page. A subscriptions view lists, over the latest twelve months, what is filed
   under a category or subcategory containing "abonnement". Also: operations (with their category, and a total line) that come back every month, quarter or year (at least three
   occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
   (found from the last card statement line, otherwise said to be a guess); the current
