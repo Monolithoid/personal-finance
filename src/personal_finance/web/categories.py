@@ -50,9 +50,9 @@ def spending_charts(
     if not months:
         return ""
     stacks = [(key, palette.groups(totals), income.get(key, 0)) for key, totals in months]
-    top = max(max(sum(cents for _, _, cents in groups), got) for _, groups, got in stacks) or 1
-    columns, table = [], []
     kept = {key: sum(survival.get(key, {}).values()) for key, _, _ in stacks}
+    top = max(max(sum(cents for _, _, cents in groups), got, kept[key]) for key, groups, got in stacks) or 1
+    columns, table = [], []
     marked = any(kept.values())
     for key, groups, got in stacks:
         total = sum(cents for _, _, cents in groups)
@@ -109,24 +109,32 @@ def spending_charts(
 
 def category_bars(
     totals: dict[str | None, int], palette: Palette, targets: dict[str, int], link: Callable[[str | None], str],
-    survival: dict[str | None, int] | None = None,
+    survival: dict[str | None, int] | None = None, coming: dict[str | None, int] | None = None,
 ) -> str:
     """The spending of one month: one bar per category with a target, which shows what is
     left of it or by how much it is passed, one per other hue, and the rest as "Autres",
     whose categories are listed under it. `link` gives the address of the operations of a
     category (None: those without one). `survival`: the part of each category that is
-    administrative survival, shown by a red upright mark on its bar."""
-    survival = survival or {}
+    administrative survival, shown by a red upright mark on its bar, even an empty one;
+    `coming`: how much of it is not paid yet."""
+    survival, coming = survival or {}, coming or {}
     shown = {name: palette.css(name) for name in targets}
     shown |= {name: css for name, css in palette.hues.items() if totals.get(name)}
+    shown |= {name: palette.css(name) for name in survival if name and not totals.get(name)}
     rows = [(name, css, totals.get(name, 0), targets.get(name)) for name, css in shown.items()]
     rest = sum(cents for name, cents in totals.items() if name not in shown)
-    if rest:
+    if rest or any(name not in shown for name in survival):
         rows.append(("Autres", OTHER, rest, None))
     if not rows:
         return "<p>Aucune dépense ce mois-là.</p>"
     rows.sort(key=lambda r: (r[0] == "Autres" and r[1] == OTHER, -r[2], r[0]))
-    biggest = max(max(spent, target or 0) for _, _, spent, target in rows) or 1
+    def of(name: str, amounts: dict[str | None, int]) -> int:
+        """What a row holds of amounts given per category."""
+        if name == "Autres" and name not in shown:
+            return sum(cents for key, cents in amounts.items() if key not in shown)
+        return amounts.get(name, 0)
+
+    biggest = max(max(spent, target or 0, of(name, survival)) for name, _, spent, target in rows) or 1
 
     def part(css: str, start: int, cents: int, told: str) -> str:
         if cents <= 0:
@@ -145,13 +153,13 @@ def category_bars(
             told = f"reste {euros(left)}" if left >= 0 else f"dépassement de {euros(-left)}"
             bar += part("left" if left >= 0 else "over", within, abs(left), f"{name} · {told}")
             note = f'<small class="goal">Objectif {euros(target)} · {"<strong>" if left < 0 else ""}{told}{"</strong>" if left < 0 else ""}</small>'
-        kept = survival.get(name, 0)
-        if name == "Autres" and name not in shown:
-            kept = sum(cents for key, cents in survival.items() if key not in shown)
+        kept, ahead = of(name, survival), of(name, coming)
         if kept:  # drawn last, taller than the bar so that it shows on any colour
             told = f"Survie administrative {euros(kept)}"
             bar += (f'<rect class="survival" x="{kept * 100 / biggest:.1f}%" width="3" height="18" '
                     f'transform="translate(-3)"><title>{escape(name)} · {told}</title></rect>')
+            if ahead:
+                told += f" · {euros(ahead)} pas encore payés"
             note += f'<small class="goal">{told}</small>'
         line = (f'<span class="key"><span class="dot {css}" aria-hidden="true"></span>{escape(name)}</span>'
                 f'<svg width="100%" height="18" aria-hidden="true">{bar}</svg>'

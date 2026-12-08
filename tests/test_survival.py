@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from personal_finance import advice, budget, service, survival
 from personal_finance.store import connect
 
@@ -29,6 +31,16 @@ def test_a_mark_counts_in_the_charges_and_the_month(conn, tmp_path):
     assert debit(conn).survival  # tied to the account, not to its name
     survival.save(conn, {debit(conn).key: False})
     assert not debit(conn).survival
+
+
+def test_expected_survival_only_after_the_latest_payment_and_when_due(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    survival.save(conn, {debit(conn).key: True})
+    months = ["2026-02", "2026-03", "2026-04", "2026-05"]
+    assert budget.survival_expected(budget.recurring(conn), months) == {"2026-04": {"Divers": 1000},
+                                                                      "2026-05": {"Divers": 1000}}
+    quarterly = replace(debit(conn), months=3)
+    assert list(budget.survival_expected([quarterly], months + ["2026-06"])) == ["2026-06"]
 
 
 def test_proposals_wait_for_the_owner(conn, tmp_path):
@@ -72,7 +84,10 @@ def test_pages(client, data, tmp_path):
     done = client.post("/budget/survival", data={"key": key, "survival": key})
     assert '<rect class="survival"' in done.text and "de survie administrative" in done.text
     march = client.get("/", params={"month": "2026-03"}).text
-    assert march.count('<rect class="survival" x="15"') == 3 and "mars 2026 · survie administrative" in march
+    assert march.count('<rect class="survival" x="15"') == 4 and "mars 2026 · survie administrative" in march
     assert '<rect class="survival"' in march and "Survie administrative 10,00\xa0€" in march
+    april = client.get("/").text  # the debit of April is not there yet
+    assert "Survie administrative 10,00\xa0€ · 10,00\xa0€ pas encore payés" in april
+    assert '<rect class="survival"' in april and "dont 10,00\xa0€ pas encore payés" in april
     client.post("/budget/survival", data={"key": key})
     assert "de survie administrative" not in client.get("/budget").text

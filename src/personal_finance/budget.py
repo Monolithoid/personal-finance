@@ -158,6 +158,21 @@ def survival_spending(conn: sqlite3.Connection) -> dict[str, dict[str | None, in
     return months
 
 
+def survival_expected(items: list[Recurring], months: list[str]) -> dict[str, dict[str | None, int]]:
+    """Per month then category, the usual amount (positive cents) of the survival debits
+    expected in that month and not seen yet: only months after their latest payment."""
+    expected: dict[str, dict[str | None, int]] = {}
+    for item in items:
+        if not item.survival or item.amount_cents >= 0:
+            continue
+        for month in months:
+            ahead = (int(month[:4]) - item.last.year) * 12 + int(month[5:7]) - item.last.month
+            if ahead > 0 and ahead % item.months == 0:
+                totals = expected.setdefault(month, {})
+                totals[item.category] = totals.get(item.category, 0) - item.amount_cents
+    return expected
+
+
 def recurring(conn: sqlite3.Connection) -> list[Recurring]:
     """Operations still coming back every month, quarter or year, biggest first. "Still"
     is judged against the latest operation of the account, not against today."""

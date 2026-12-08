@@ -131,8 +131,16 @@ def _chosen(months: list, asked: str) -> str:
     return asked if asked in dict(months) else months[-1][0]
 
 
+def _survival_note(survival: dict, coming: dict) -> str:
+    if not survival:
+        return ""
+    ahead = sum(coming.values())
+    told = f", dont {euros(ahead)} pas encore payés" if ahead else ""
+    return f'<p class="muted">Survie administrative : {euros(sum(survival.values()))}{told} (trait rouge sur les barres).</p>'
+
+
 def _month_panel(
-    months: list, income: dict, chosen: str, palette: Palette, targets: dict[str, int], survival: dict
+    months: list, income: dict, chosen: str, palette: Palette, targets: dict[str, int], survival: dict, coming: dict
 ) -> str:
     if not months:
         return ""
@@ -148,10 +156,9 @@ def _month_panel(
         f'<form class="filters" method="get" action="/#month"><label>Mois <select name="month">{options}</select></label>'
         "<button>Afficher</button></form>"
         f'<p class="muted">Dépenses {euros(spent)}, rentrées {euros(got)}, reste {euros(got - spent, plus=True)}.{partial}</p>'
-        + (f'<p class="muted">Dont survie administrative : {euros(sum(survival.values()))} (trait rouge sur les barres).</p>'
-           if survival else "") +
+        + _survival_note(survival, coming) +
         '<p class="muted">Cliquez sur une catégorie pour voir ses opérations du mois.</p>'
-        f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen), survival)}{_targets_note(by_month[chosen], targets)}</section>"
+        f"{category_bars(by_month[chosen], palette, targets, _operations_of(chosen), survival, coming)}{_targets_note(by_month[chosen], targets)}</section>"
     )
 
 
@@ -204,9 +211,13 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
         targets = advice.targets(conn)
         chosen = _chosen(months, asked)
         survival = budget.survival_spending(conn)
+        coming = budget.survival_expected(budget.recurring(conn), [key for key, _ in months])
+    for key, totals in coming.items():  # the marks show what is paid and what is still to come
+        paid = survival.get(key, {})
+        survival[key] = {c: paid.get(c, 0) + totals.get(c, 0) for c in paid.keys() | totals.keys()}
     body = (
         notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette, chosen, survival) + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}))
+        + spending_charts(months[-12:], income, palette, chosen, survival) + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}), coming.get(chosen, {}))
         + _balances(history) + _rename(accounts, renaming) + _delete(accounts)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )
