@@ -108,8 +108,8 @@ def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
     box += f'<input type="hidden" name="seen" value="{p["id"]}:{categorize.fingerprint(p)}">'
     fix = (
         '<span class="verdict">'
-        f'<button class="yes" name="one" value="{p["id"]}" title="Corriger : remplacer par la proposition" aria-label="Corriger">✓</button>'
         f'<button class="no" name="keep" value="{p["id"]}" title="Garder ma catégorie" aria-label="Garder ma catégorie">✗</button>'
+        f'<button class="yes" name="one" value="{p["id"]}" title="Corriger : remplacer par la proposition" aria-label="Corriger">✓</button>'
         "</span>"
     )
     return box, text, fix
