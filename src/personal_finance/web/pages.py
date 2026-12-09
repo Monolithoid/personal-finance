@@ -90,7 +90,7 @@ def _pill(category: str | None, subcategory: str | None, palette: Palette) -> st
 
 
 def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
-    """For one operation: the tick box, the opinion and the "Corriger" button."""
+    """For one operation: the tick box, the opinion and the "Corriger" / "Garder ma catégorie" buttons."""
     if p is None:
         return "", "–", ""
     new = " <small>(nouvelle catégorie)</small>" if p["new"] else ""
@@ -106,7 +106,11 @@ def _opinion(p: dict | None, palette: Palette) -> tuple[str, str, str]:
     checked = " checked" if p["source"] == "regle" and p["confidence"] >= SURE and not p["differs"] else ""
     box = f'<input type="checkbox" name="ids" value="{p["id"]}" aria-label="Choisir"{checked}>'
     box += f'<input type="hidden" name="seen" value="{p["id"]}:{categorize.fingerprint(p)}">'
-    return box, text, f'<button name="one" value="{p["id"]}">Corriger</button>'
+    fix = (
+        f'<button name="one" value="{p["id"]}" title="Corriger : remplacer par la proposition" aria-label="Corriger">✓</button> '
+        f'<button name="keep" value="{p["id"]}" title="Garder ma catégorie" aria-label="Garder ma catégorie">✗</button>'
+    )
+    return box, text, fix
 
 
 def _row(t: dict, p: dict | None, palette: Palette, back: str) -> str:
@@ -389,11 +393,13 @@ def run_proposals(categories: list[str] = Form([]), again: str = Form("")) -> HT
 @router.post("/proposals")
 def decide(
     action: str = Form(""), ids: list[int] = Form([]), one: str = Form(""), back: str = Form(""),
-    seen: list[str] = Form([]),
+    seen: list[str] = Form([]), keep: str = Form(""),
 ) -> Response:
     back = _back(back)
     if one.isdecimal() and len(one) < 19:  # "Corriger" on a line: that proposal only
         action, ids = "accept", [int(one)]
+    elif keep.isdecimal() and len(keep) < 19:  # "Garder ma catégorie" on a line
+        action, ids = "reject", [int(keep)]
     if action == "show":
         return RedirectResponse(f"/transactions?{back}", status_code=303)
     if action not in DECISIONS:

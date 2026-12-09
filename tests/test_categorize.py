@@ -309,7 +309,9 @@ def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
     first = add(ledger, "GARAGE INVENTE", "Divers")
     second = add(ledger, "CINEMA INVENTE", "Divers")
     categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
-    assert f'<button name="one" value="{first}">Corriger</button>' in client.get("/transactions").text
+    page = client.get("/transactions").text
+    assert f'<button name="one" value="{first}" title="Corriger' in page
+    assert f'<button name="keep" value="{first}" title="Garder ma catégorie"' in page
     # the browser sends the ticked boxes too: they must be left alone
     r = client.post("/proposals", data={"one": str(first), "ids": [str(second)], "seen": seen(ledger, first, second)})
     assert "1 propositions validées" in r.text
@@ -317,7 +319,19 @@ def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
     assert service.get_transaction(ledger, second)["category"] == "Divers"
     row = {x["id"]: x for x in categorize.compared(ledger)}[first]
     assert row["current"] == row["category"] == "Loisirs" and not row["waiting"]
-    assert f'value="{first}">Corriger' not in r.text
+    assert f'name="one" value="{first}"' not in r.text
+
+
+def test_keep_button_rejects_that_line_only(client, ledger):
+    first = add(ledger, "GARAGE INVENTE", "Divers")
+    second = add(ledger, "CINEMA INVENTE", "Divers")
+    categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
+    r = client.post("/proposals", data={"keep": str(first), "ids": [str(second)], "seen": seen(ledger, first, second)})
+    assert "1 propositions rejetées" in r.text
+    assert service.get_transaction(ledger, first)["category"] == "Divers"
+    assert service.get_transaction(ledger, second)["category"] == "Divers"
+    assert f'name="keep" value="{first}"' not in r.text
+    assert f'name="keep" value="{second}"' in r.text
 
 
 def test_enter_key_changes_nothing(client, ledger):
