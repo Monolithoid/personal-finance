@@ -310,8 +310,8 @@ def test_corriger_takes_the_proposal_of_that_line_only(client, ledger):
     second = add(ledger, "CINEMA INVENTE", "Divers")
     categorize.propose(ledger, Fake("Loisirs"), categories={"Divers"})
     page = client.get("/transactions").text
-    assert f'<button name="one" value="{first}" title="Corriger' in page
-    assert f'<button name="keep" value="{first}" title="Garder ma catégorie"' in page
+    assert f'<button class="yes" name="one" value="{first}" title="Corriger' in page
+    assert f'<button class="no" name="keep" value="{first}" title="Garder ma catégorie"' in page
     # the browser sends the ticked boxes too: they must be left alone
     r = client.post("/proposals", data={"one": str(first), "ids": [str(second)], "seen": seen(ledger, first, second)})
     assert "1 propositions validées" in r.text
