@@ -129,7 +129,7 @@ def test_ofx_gives_bank_and_balance_then_the_owner_may_rename_the_bank(data):
     [account] = service.list_accounts(conn)
     assert account["bank"] == "Banque Exemple"
     assert service.account_balances(conn) == {account["label"]: (25010, "2026-01-15")}
-    assert owner.post("/profile/bank", data={"account": account["label"], "bank": "Ma banque"}).status_code == 303
+    assert owner.post("/accounts/rename", data={"account": account["label"], "name": account["label"], "bank": "Ma banque"}).status_code == 303
     upload(owner, statement(balance="300.00", on="20260120"))
     assert service.list_accounts(conn)[0]["bank"] == "Ma banque"
     assert service.account_balances(conn)[account["label"]] == (30000, "2026-01-20")
