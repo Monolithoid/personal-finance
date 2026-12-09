@@ -9,14 +9,12 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import tempfile
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from html import escape
-from pathlib import Path
 from urllib.parse import parse_qsl, urlencode
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
@@ -24,7 +22,7 @@ from .. import advice, categorize, guests, llm, quota, service
 from ..store import connect, guest_email, is_guest
 from .advice_page import amount, typed
 from .categories import Palette
-from .french import day, euros, message, month
+from .french import day, euros, month
 from .layout import page
 from . import advisor, auth
 
@@ -53,13 +51,13 @@ def reminder_days() -> int:
 def reminder(conn: sqlite3.Connection) -> str:
     age = service.days_since_import(conn)
     if age is None:
-        return '<p class="alert">Rien n’a encore été importé. <a href="/import">Importer un export</a>.</p>'
+        return '<p class="alert">Rien n’a encore été importé. <a href="/data#import">Importer un export</a>.</p>'
     last = day(service.last_import_date(conn).isoformat())
     if age <= reminder_days():
         return f'<p class="muted">Dernier import : {last}.</p>'
     return (
         f'<p class="alert" role="alert"><strong>Export en retard.</strong> Dernier import il y a {age} jours, le {last}. '
-        'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/import">importez-les</a>. '
+        'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/data#import">importez-les</a>. '
         '<a href="/export-reminder.ics">Ajouter un rappel mensuel à l’agenda</a>.</p>'
     )
 
@@ -450,15 +448,26 @@ def _delete_panel() -> str:
     if not email:
         return ""
     return (
-        '<details class="panel" id="delete"><summary>Supprimer mon compte et mes données</summary>'
+        '<details class="panel" id="delete"><summary class="danger">Supprimer mon compte et mes données</summary>'
         '<form class="stack" method="post" action="/profile/delete">'
         "<p>Efface définitivement de ce site vos opérations, catégories, objectifs, profil et réglages, "
         "puis ferme votre accès. <strong>Aucun retour en arrière.</strong> Pour garder une copie, "
-        '<a href="/backup">téléchargez d’abord une sauvegarde</a>.</p>'
+        '<a href="/data#backup">téléchargez d’abord une sauvegarde</a>.</p>'
         '<p class="muted">Ce qui a déjà été envoyé à OpenAI par le Conseiller IA n’est pas concerné.</p>'
         f'<label>Pour confirmer, saisissez votre adresse ({escape(email)}) '
         '<input name="confirm" autocomplete="off" required></label>'
-        "<button>Supprimer définitivement</button></form></details>"
+        '<button class="danger">Supprimer définitivement</button></form></details>'
+    )
+
+
+def _clear_panel() -> str:
+    """Forget the text of the profile (the account and the operations stay)."""
+    return (
+        '<details class="panel" id="clear"><summary class="danger">Supprimer mon profil</summary>'
+        '<form class="stack" method="post" action="/profile/clear">'
+        "<p>Efface le texte de votre profil. Vos comptes et vos opérations ne sont pas touchés.</p>"
+        '<label class="check danger"><input type="checkbox" name="sure" value="1" required> Oui, effacer mon profil</label>'
+        '<button class="danger">Supprimer mon profil</button></form></details>'
     )
 
 
@@ -485,7 +494,9 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
         '<button class="primary">Enregistrer la marge</button></form>'
         f"{_banks_form(accounts)}"
-        f"{_delete_panel()}"
+        '<section class="panel stack"><h2>Tutoriel</h2><p>Le Conseiller IA, les pages du site et l’import, en deux minutes.</p>'
+        '<p><a class="pill" href="/?tutorial=1">Revoir le tutoriel</a></p></section>'
+        f"{_delete_panel()}{_clear_panel()}"
     )
     return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
 
@@ -506,6 +517,14 @@ def save_profile(profile: str = Form("")) -> Response:
                 "caractères affichables au maximum.</p>", 400, profile
             )
     return RedirectResponse("/profile?saved=1", status_code=303)
+
+
+@router.post("/profile/clear")
+def clear_profile(sure: str = Form("")) -> Response:
+    if sure == "1":
+        with closing(connect()) as conn:
+            service.set_profile(conn, "")
+    return RedirectResponse("/profile?saved=1" if sure == "1" else "/profile", status_code=303)
 
 
 @router.post("/profile/more")
@@ -566,53 +585,6 @@ def save_margin(margin: str = Form("")) -> Response:
     return RedirectResponse("/profile?saved=1", status_code=303)
 
 
-def _import_page(notice: str = "", status: int = 200) -> HTMLResponse:
-    with closing(connect()) as conn:
-        accounts = [a for a in service.list_accounts(conn) if not a["parent"]]
-        known = service.ofx_accounts(conn)
-    labels = [a["label"] for a in accounts]
-    if any(not a["bank"] for a in accounts):
-        notice += '<p class="muted">Indiquez le nom de votre banque dans <a href="/profile">Mon profil</a>.</p>'
-    suggestions = "".join(f'<option value="{escape(v)}">' for v in labels)
-    body = (
-        f"{notice}"
-        '<form class="panel stack" method="post" action="/import" enctype="multipart/form-data">'
-        "<h2>1. Les opérations (OFX)</h2>"
-        f'<label>Fichier OFX ({MAX_FILE_BYTES // (1024 * 1024)} Mo au maximum) '
-        '<input type="file" name="file" accept=".ofx" required></label>'
-        '<label>Nom du compte (facultatif ; pour un compte déjà listé, reprenez son nom ; jamais un numéro de compte) '
-        f'<input name="account" list="accounts" maxlength="40"></label><datalist id="accounts">{suggestions}</datalist>'
-        '<button class="primary">Importer</button></form>'
-        f"{_csv_form(known)}"
-        f"{PRIVACY if is_guest() else ''}"
-        '<script src="/static/wait.js" defer></script>'
-    )
-    return HTMLResponse(page("Import", body, "/import"), status_code=status)
-
-
-def _csv_form(accounts: list[str]) -> str:
-    """The second step, open once an OFX file has been imported."""
-    title = "<h2>2. Les catégories de la banque (CSV, facultatif)</h2>"
-    if not accounts:
-        return f'<section class="panel stack">{title}<p class="muted">Importez d’abord le fichier OFX de votre compte (et pas seulement celui d’une carte).</p></section>'
-    return (
-        f'<form class="panel stack" method="post" action="/import" enctype="multipart/form-data" data-wait>{title}'
-        "<p>Si l’export CSV de votre banque contient des catégories, il complète les opérations déjà importées.</p>"
-        '<label>Fichier CSV <input type="file" name="file" accept=".csv" required></label>'
-        '<p class="muted">Les colonnes sont reconnues automatiquement, quelle que soit la banque. Pour un format '
-        "jamais vu, le Conseiller IA lit une fois les premières lignes du fichier (envoyées à OpenAI, numéros de "
-        "compte masqués), puis le format est mémorisé.</p>"
-        f'<label>Compte <select name="account" required>{_options(accounts, "", "choisir…")}</select></label>'
-        '<button>Ajouter le CSV</button><p class="wait" role="status" hidden>Lecture du fichier…</p></form>'
-    )
-
-
-def _refused(reason: str, status: int = 400) -> HTMLResponse:
-    return _import_page(
-        f'<p class="alert refused" role="alert"><strong>Rien n’a été importé :</strong> {escape(reason)}.</p>', status
-    )
-
-
 class _LayoutAdvisor:
     """The AI advisor, asked only when a CSV layout was never seen: within the quota."""
 
@@ -625,57 +597,6 @@ class _LayoutAdvisor:
             return advisor.Metered().ask(*args)
         finally:
             _running.release()
-
-
-@router.get("/import", response_class=HTMLResponse)
-def import_form() -> HTMLResponse:
-    return _import_page()
-
-
-@router.post("/import", response_class=HTMLResponse)
-def import_upload(file: UploadFile = File(...), account: str = Form("")) -> HTMLResponse:
-    # The name sent by the browser is only used to tell OFX from CSV: it may hold an
-    # account number, so it is never stored, shown or logged.
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in (".ofx", ".csv"):
-        return _refused("seuls les fichiers .ofx et .csv sont acceptés")
-    account = account.strip()
-    if len(account) > 40 or not account.isprintable():
-        return _refused("le nom du compte doit faire au plus 40 caractères affichables")
-    if suffix == ".csv":
-        with closing(connect()) as conn:
-            if account not in service.ofx_accounts(conn):
-                return _refused("importez d’abord le fichier OFX de ce compte (en reprenant son nom s’il existe déjà), puis choisissez-le")
-    content = file.file.read(MAX_FILE_BYTES + 1)
-    if len(content) > MAX_FILE_BYTES:
-        return _refused("le fichier est trop volumineux", 413)
-    try:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / f"upload{suffix}"
-            path.write_bytes(content)
-            with closing(connect()) as conn:  # closing without commit rolls back
-                result = service.import_file(
-                    conn, path, account=account or None, client=_LayoutAdvisor() if llm.configured() else None
-                )
-    except llm.LLMError:
-        return _refused("le Conseiller IA n’a pas donné de réponse utilisable pour reconnaître les colonnes", 502)
-    except UnicodeError:
-        return _refused("l’encodage du fichier ne correspond pas à ce format")
-    except ValueError as error:  # messages of our own readers: no path, no reference
-        return _refused(message(str(error)))
-    except Exception:  # noqa: BLE001 - details could hold a path or a reference
-        return _refused("le fichier n’a pas pu être importé")
-    warnings = "".join(f"<li>{escape(message(w, 'avertissement à la lecture du fichier'))}</li>" for w in result.warnings)
-    names = {"date": "date", "value_date": "date de valeur", "label": "libellé", "amount": "montant", "debit": "débit",
-             "credit": "crédit", "category": "catégorie", "subcategory": "sous-catégorie", "balance": "solde", "card": "carte"}
-    found = ", ".join(f"{names[k]} « {v} »" for k, v in result.learned.items())
-    notice = (
-        (f'<p class="notice">Nouveau format mémorisé : {escape(found)}.</p>' if found else "") +
-        f'<p class="notice" role="status"><strong>Import réussi.</strong> {result.inserted} nouvelles, {result.merged} déjà connues, '
-        f'{result.internal} internes. <a href="/transactions">Voir les opérations</a>.</p>'
-        + (f'<ul class="alert">{warnings}</ul>' if warnings else "")
-    )
-    return _import_page(notice)
 
 
 def reminder_calendar(today: date, stamp: datetime) -> str:

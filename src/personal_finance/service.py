@@ -44,6 +44,16 @@ def set_profile(conn: sqlite3.Connection, text: str) -> None:
     conn.commit()
 
 
+def tutorial_done(conn: sqlite3.Connection) -> bool:
+    """Whether the person has read the tutorial at least once."""
+    return conn.execute("SELECT 1 FROM settings WHERE name = 'tutorial_done'").fetchone() is not None
+
+
+def finish_tutorial(conn: sqlite3.Connection) -> None:
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('tutorial_done', '1')")
+
+
 def import_file(
     conn: sqlite3.Connection,
     path: Path | str,

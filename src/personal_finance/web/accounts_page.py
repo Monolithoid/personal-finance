@@ -1,5 +1,5 @@
 """The accounts page: what is owned, one card per account, money in and out over a year,
-the spending of a chosen month, the balances over time, and renaming or deleting an account."""
+the spending of a chosen month, and the balances over time."""
 
 from __future__ import annotations
 
@@ -9,25 +9,20 @@ from contextlib import closing
 from html import escape
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter
+from fastapi.responses import HTMLResponse
 
-from .. import advice, budget, checks, service
+from .. import advice, budget, service
 from ..store import connect, is_guest
 from .budget_charts import balance_chart
 from .budget_page import card_note
 from .categories import Palette, category_bars, spending_charts
 from .french import KINDS, day, euros, month
 from .layout import page
+from . import tutorial_page
 from .pages import PRIVACY, reminder
 
 router = APIRouter()
-
-_REFUSALS = {
-    "invalid account name": f"le nom doit faire de 1 à {service.MAX_ACCOUNT_NAME} caractères affichables",
-    "account name already used": "ce nom est déjà pris",
-    "unknown account": "compte inconnu",
-}
 
 
 def _link(label: str) -> str:
@@ -98,7 +93,7 @@ def _overview(accounts: list[dict], balances: dict, due: budget.CardDue | None) 
 
 def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     if not accounts:
-        start = '<p>Aucun compte pour l’instant. <a href="/import">Importez un fichier OFX</a> de votre banque.</p>'
+        start = '<p>Aucun compte pour l’instant. <a href="/data#import">Importez un fichier OFX</a> de votre banque.</p>'
         return start + (PRIVACY if is_guest() else "")
     labels = {a["label"] for a in accounts}
     top = [a for a in accounts if a["parent"] not in labels]
@@ -172,32 +167,7 @@ def _balances(history: dict[str, list[tuple[str, int]]]) -> str:
     return charts
 
 
-def _rename(accounts: list[dict], open_: bool) -> str:
-    if not accounts:
-        return ""
-    options = "".join(f'<option value="{escape(a["label"])}">{escape(a["label"])}</option>' for a in accounts)
-    return (
-        f'<details class="panel"{" open" if open_ else ""}><summary>Renommer un compte</summary>'
-        '<form class="stack" method="post" action="/accounts/rename">'
-        f'<label>Compte <select name="account">{options}</select></label>'
-        f'<label>Nouveau nom (jamais un numéro de compte) <input name="name" maxlength="{service.MAX_ACCOUNT_NAME}" required></label>'
-        "<button>Renommer</button></form></details>"
-    )
-
-
-def _delete(accounts: list[dict]) -> str:
-    if not accounts:
-        return ""
-    options = "".join(f'<option value="{escape(a["label"])}">{escape(a["label"])}</option>' for a in accounts)
-    return (
-        '<details class="panel"><summary>Supprimer un compte</summary>'
-        '<form class="stack" method="get" action="/accounts/delete">'
-        f'<label>Compte <select name="account">{options}</select></label>'
-        "<button>Voir ce qui serait supprimé</button></form></details>"
-    )
-
-
-def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool = False) -> HTMLResponse:
+def _page(asked: str = "", tutorial: str = "") -> HTMLResponse:
     with closing(connect()) as conn:
         told = reminder(conn)
         accounts = service.list_accounts(conn)
@@ -216,70 +186,14 @@ def _page(asked: str = "", notice: str = "", status: int = 200, renaming: bool =
         paid = survival.get(key, {})
         survival[key] = {c: paid.get(c, 0) + totals.get(c, 0) for c in paid.keys() | totals.keys()}
     body = (
-        notice + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
+        tutorial_page.wanted(tutorial) + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
         + spending_charts(months[-12:], income, palette, chosen, survival) + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}), coming.get(chosen, {}))
-        + _balances(history) + _rename(accounts, renaming) + _delete(accounts)
+        + _balances(history)
         + ('<script src="/static/filters.js" defer></script>' if months else "")
-    )
-    return HTMLResponse(page("Comptes", body, "/"), status_code=status)
-
-
-@router.get("/", response_class=HTMLResponse)
-def show(month: str = "", renamed: str = "", deleted: str = "") -> HTMLResponse:
-    told = "Compte renommé." if renamed else "Compte supprimé." if deleted else ""
-    return _page(month, f'<p class="notice" role="status">{told}</p>' if told else "")
-
-
-def _unknown() -> HTMLResponse:
-    return _page(notice='<p class="alert refused" role="alert">Compte inconnu : rien n’a été supprimé.</p>', status=400)
-
-
-@router.get("/accounts/delete", response_class=HTMLResponse)
-def confirm_deletion(account: str = "") -> HTMLResponse:
-    with closing(connect()) as conn:
-        try:
-            lost = service.deletion(conn, account)
-        except ValueError:
-            return _unknown()
-        card = any(a["label"] == account and a["kind"] == "card" for a in service.list_accounts(conn))
-    names = "".join(f"<li>{escape(name)}</li>" for name in lost["accounts"])
-    count = lost["operations"]
-    facts = f"{count} opération{'s' if count > 1 else ''} effacée{'s' if count > 1 else ''}."
-    if lost["for_taxes"]:
-        facts += f" Parmi elles, {lost['for_taxes']} retenue(s) pour les pensions ou les impôts."
-    if card:
-        facts += (" S’il ne reste aucune carte sur son compte, les lignes de relevé de carte comptent de nouveau "
-                  "comme des dépenses ; pour remettre la carte, réimportez aussi le fichier du compte.")
-    body = (
-        f'<section class="panel"><h2>Supprimer « {escape(account)} » ?</h2><ul>{names}</ul><p>{facts}</p>'
-        '<p>Ceci ne s’annule pas : <a href="/backup">faites d’abord une sauvegarde</a>.</p>'
-        '<form class="stack" method="post" action="/accounts/delete">'
-        f'<input type="hidden" name="account" value="{escape(account)}">'
-        '<label class="check"><input type="checkbox" name="sure" value="1" required> Oui, supprimer définitivement</label>'
-        '<button>Supprimer</button></form><p><a href="/">Annuler</a></p></section>'
     )
     return HTMLResponse(page("Comptes", body, "/"))
 
 
-@router.post("/accounts/delete")
-def delete(account: str = Form(""), sure: str = Form("")) -> Response:
-    if sure != "1":
-        return RedirectResponse("/", status_code=303)
-    with closing(connect()) as conn:
-        try:
-            checks.delete_account(conn, account)
-        except ValueError:
-            return _unknown()
-    return RedirectResponse("/?deleted=1", status_code=303)
-
-
-@router.post("/accounts/rename")
-def rename(account: str = Form(""), name: str = Form("")) -> Response:
-    with closing(connect()) as conn:
-        try:
-            checks.rename_account(conn, account, name)
-        except ValueError as error:
-            reason = _REFUSALS.get(str(error), "nom refusé")
-            return _page(notice=f'<p class="alert refused" role="alert">Compte non renommé : {reason}.</p>',
-                         status=400, renaming=True)
-    return RedirectResponse("/?renamed=1", status_code=303)
+@router.get("/", response_class=HTMLResponse)
+def show(month: str = "", tutorial: str = "") -> HTMLResponse:
+    return _page(month, tutorial)

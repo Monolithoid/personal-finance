@@ -14,14 +14,14 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import quota
 from ..store import ENV_DATA_DIR, NOBODY, guest_email, scoped
-from . import accounts_page, admin_page, advice_page, auth, backup_page, budget_page, checks_page, pages, support_page
+from . import accounts_page, admin_page, advice_page, auth, budget_page, checks_page, data_page, pages, support_page, tutorial_page
 from .layout import frame
 
 PUBLIC_PATHS = frozenset(
     {"/healthz", "/signin", "/auth/config", "/auth/login", "/auth/logout"}
 )
 STATIC_PREFIX = "/static/"
-PAGES = frozenset({"/", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile", "/admin"})  # visitors are sent to sign in
+PAGES = frozenset({"/", "/data", "/backup", "/advice", "/support", "/budget", "/checks", "/transactions", "/proposals", "/import", "/profile", "/admin"})  # visitors are sent to sign in
 # The file limit plus room for the multipart envelope and the other fields.
 MAX_BODY_BYTES = pages.MAX_FILE_BYTES + 64 * 1024
 
@@ -51,7 +51,8 @@ app.include_router(budget_page.router)
 app.include_router(checks_page.router)
 app.include_router(advice_page.router)
 app.include_router(support_page.router)
-app.include_router(backup_page.router)
+app.include_router(data_page.router)
+app.include_router(tutorial_page.router)
 app.include_router(admin_page.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
@@ -77,8 +78,8 @@ def _too_large(request: Request) -> bool:
         return True
     length = request.headers.get("content-length", "0")
     limit = MAX_BODY_BYTES
-    if request.scope["path"] == backup_page.RESTORE_PATH:
-        limit = backup_page.MAX_BACKUP_BYTES + 64 * 1024
+    if request.scope["path"] == data_page.RESTORE_PATH:
+        limit = data_page.MAX_BACKUP_BYTES + 64 * 1024
     return not length.isdecimal() or int(length) > limit
 
 

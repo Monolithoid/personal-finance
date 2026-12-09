@@ -26,7 +26,7 @@ personal-finance = "personal_finance.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-personal_finance = ["profiles/*.json", "web/static/*"]
+personal_finance = ["profiles/*.json", "web/static/*", "web/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

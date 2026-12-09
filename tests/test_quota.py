@@ -121,6 +121,6 @@ def test_unreadable_counters_give_nothing_and_are_kept(data):
 
 
 def test_guests_are_told_about_privacy_on_import_and_profile():
-    for path in ("/import", "/profile"):
+    for path in ("/data", "/profile"):
         assert "s’engage à ne pas le faire" in client(GUEST).get(path).text
         assert "s’engage" not in client(OWNER).get(path).text
