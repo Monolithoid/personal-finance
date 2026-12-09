@@ -22,8 +22,8 @@ Chaque analyse se lance **sur un bouton**, avec une consigne libre facultative. 
 - [Conseils](/advice) : questions au Conseiller IA et objectifs de dépense par catégorie.
 - [Impôts](/support) : récapitulatif des déclarations à prévoir.
 - [Vérifications](/checks) : les mouvements récents qui méritent un coup d’œil.
-- [Données](/data) : vos comptes (renommer, supprimer), l’import des fichiers de la banque et la sauvegarde.
-- [Mon profil](/profile) : ce que le Conseiller IA doit savoir de vous, votre banque, votre marge de sécurité.
+- [Données](/data) : vos comptes (nom, banque, suppression), l’import des fichiers de la banque et la sauvegarde.
+- [Mon profil](/profile) : ce que le Conseiller IA doit savoir de vous, votre marge de sécurité.
 
 ## 3. Importer vos données : première étape
 

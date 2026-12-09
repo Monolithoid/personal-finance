@@ -148,7 +148,7 @@ The site is in French (code and documentation stay in English).
   than a week late. Each is marked "normal" or "to check" (the latter stays listed). On request, with
   an optional instruction, the AI advisor gives an opinion: it receives the findings not marked normal
   (scrubbed labels, amounts, gaps in days), the instruction and your profile, and marks nothing.
-- **Données** (one page): one table row per account (rename, delete), the import (below) and the backup. Backup: download the whole ledger as one SQLite file (**not encrypted**, bank
+- **Données** (one page): one table row per account (name and bank typed in place, delete; the bank is filled from the export when it says it), the import (below) and the backup. Backup: download the whole ledger as one SQLite file (**not encrypted**, bank
   references included) and restore it later (12 MB at most; it replaces everything, the replaced
   state being kept as `before-restore.sqlite` until the next restore).
 - **Opérations**: filter by account (its cards included), category (or none), dates or label;
@@ -160,7 +160,6 @@ The site is in French (code and documentation stay in English).
 - **Import** (on the Données page): first an OFX file (any bank; it also gives the balance of its accounts), then, if the
   bank's CSV export carries categories, that CSV (with its layout) to complete an account created
   from OFX (5 MB at most). A refused file changes nothing; the file and its name are not kept.
-- **Mon profil**: also the name of the bank of each account, filled from the export when it says it.
 - When the last import is too old, the accounts page says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
 - Colours: the eight categories that cost the most over the whole ledger get one each, the

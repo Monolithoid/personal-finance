@@ -29,20 +29,27 @@ _REFUSALS = {
 }
 
 
-def _row(account: dict) -> str:
+def _row(number: int, account: dict) -> str:
+    """One account on one line: its name and bank are typed in place, one button saves both."""
     label = escape(account["label"])
     kind = KINDS.get(account["kind"], account["kind"])
+    form = f' form="account-{number}"'
     if account["parent"]:
         kind += f' · carte de {escape(account["parent"])}'
+        bank = escape(account["bank"] or "–")
+    else:
+        bank = (f'<input name="bank" value="{escape(account["bank"] or "")}" maxlength="{service.MAX_ACCOUNT_NAME}"'
+                f'{form} placeholder="Banque" aria-label="Banque du compte {label}">')
     last = day(account["last_date"]) if account["last_date"] else "–"
     return (
-        f'<tr><td><form class="inline-rename" method="post" action="/accounts/rename">'
-        f'<input type="hidden" name="account" value="{label}">'
-        f'<input name="name" value="{label}" maxlength="{service.MAX_ACCOUNT_NAME}" required '
-        f'aria-label="Nom du compte {label}"> <button>Renommer</button></form></td>'
-        f'<td>{kind}</td><td>{escape(account["bank"] or "–")}</td>'
+        f'<tr><td><form id="account-{number}" method="post" action="/accounts/rename"></form>'
+        f'<input type="hidden" name="account" value="{label}"{form}>'
+        f'<input name="name" value="{label}" maxlength="{service.MAX_ACCOUNT_NAME}" required{form} '
+        f'aria-label="Nom du compte {label}"></td>'
+        f'<td>{bank}</td><td>{kind}</td>'
         f'<td class="amount">{account["transactions"]}</td><td class="nowrap">{last}</td>'
-        f'<td><a class="pill danger" href="/accounts/delete?account={label}">Supprimer</a></td></tr>'
+        f'<td class="actions"><button{form}>Enregistrer</button> '
+        f'<a class="pill danger" href="/accounts/delete?account={label}">Supprimer</a></td></tr>'
     )
 
 
@@ -50,12 +57,12 @@ def _accounts_panel(accounts: list[dict]) -> str:
     if not accounts:
         return ('<section class="panel" id="accounts"><h2>Mes comptes</h2>'
                 '<p class="muted">Aucun compte pour l’instant : importez un premier fichier ci-dessous.</p></section>')
-    rows = "".join(_row(a) for a in accounts)
+    rows = "".join(_row(n, a) for n, a in enumerate(accounts))
     return (
         '<section class="panel" id="accounts"><h2>Mes comptes</h2><div class="scroll"><table>'
-        "<thead><tr><th>Nom</th><th>Type</th><th>Banque</th><th class=\"amount\">Opérations</th>"
+        "<thead><tr><th>Nom</th><th>Banque</th><th>Type</th><th class=\"amount\">Opérations</th>"
         f"<th>Dernière</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>"
-        '<p class="muted">Le nom est libre, jamais un numéro de compte. Supprimer un compte efface aussi ses cartes '
+        '<p class="muted">Le nom est libre, jamais un numéro de compte ; la banque des cartes suit celle de leur compte. Supprimer un compte efface aussi ses cartes '
         "et leurs opérations, après confirmation.</p></section>"
     )
 
@@ -122,8 +129,6 @@ def render(notice: str = "", status: int = 200) -> HTMLResponse:
     with closing(connect()) as conn:
         accounts = service.list_accounts(conn)
         known = service.ofx_accounts(conn)
-    if any(not a["bank"] for a in accounts if not a["parent"]):
-        notice += '<p class="muted">Indiquez le nom de votre banque dans <a href="/profile">Mon profil</a>.</p>'
     body = (
         notice + _accounts_panel(accounts) + _import_panel(accounts, known) + _backup_panel()
         + (PRIVACY if is_guest() else "")
@@ -134,7 +139,7 @@ def render(notice: str = "", status: int = 200) -> HTMLResponse:
 
 @router.get("/data", response_class=HTMLResponse)
 def show(renamed: str = "", deleted: str = "") -> HTMLResponse:
-    told = "Compte renommé." if renamed else "Compte supprimé." if deleted else ""
+    told = "Compte enregistré." if renamed else "Compte supprimé." if deleted else ""
     return render(f'<p class="notice" role="status">{told}</p>' if told else "")
 
 
@@ -194,13 +199,19 @@ def delete(account: str = Form(""), sure: str = Form("")) -> Response:
 
 
 @router.post("/accounts/rename")
-def rename(account: str = Form(""), name: str = Form("")) -> Response:
+def rename(account: str = Form(""), name: str = Form(""), bank: str | None = Form(None)) -> Response:
     with closing(connect()) as conn:
         try:
             checks.rename_account(conn, account, name)
         except ValueError as error:
             reason = _REFUSALS.get(str(error), "nom refusé")
             return render(f'<p class="alert refused" role="alert">Compte non renommé : {reason}.</p>', 400)
+        if bank is not None:  # cards have no bank field: they follow their account
+            try:
+                service.set_bank(conn, name.strip(), bank)
+            except ValueError:
+                return render('<p class="alert refused" role="alert">Banque non enregistrée : '
+                              f"{service.MAX_ACCOUNT_NAME} caractères affichables au maximum.</p>", 400)
     return RedirectResponse("/data?renamed=1", status_code=303)
 
 

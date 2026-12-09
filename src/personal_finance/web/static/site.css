@@ -174,3 +174,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 button.danger, a.pill.danger { border-color: var(--red); }
 button.danger:hover, a.pill.danger:hover { background: #2a1516; border-color: var(--red); }
 .check.danger input[type=checkbox] { accent-color: var(--red); }
+td.actions { white-space: nowrap; }
+td form:empty { display: none; }
+td input:not([type]) { width: 100%; min-width: 9rem; }
