@@ -93,7 +93,8 @@ def _import_panel(accounts: list[dict], known: list[str]) -> str:
     if known:
         csv = _step(
             "2. Les catégories de la banque (CSV, facultatif)",
-            "Complète les opérations déjà importées. Les colonnes sont reconnues automatiquement ; pour un format "
+            "Complète les opérations déjà importées. Choisissez le compte courant : les opérations des cartes "
+            "qui lui sont rattachées suivent le compte. Les colonnes sont reconnues automatiquement ; pour un format "
             "jamais vu, le Conseiller IA lit une fois les premières lignes (envoyées à OpenAI, numéros de compte masqués).",
             '<input type="file" name="file" accept=".csv" required aria-label="Fichier CSV">'
             f'<select name="account" required aria-label="Compte">{_options(known, "", "choisir…")}</select>'
