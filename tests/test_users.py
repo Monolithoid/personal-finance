@@ -157,10 +157,10 @@ def test_a_csv_only_completes_an_account_imported_from_ofx(data):
 
     assert send_csv().status_code == 400
     assert count(data) == 0
-    assert 'accept=".csv"' not in owner.get("/import").text
+    assert 'accept=".csv"' not in owner.get("/data").text
     owner.post("/import", files={"file": ("x.ofx", synth.ofx(synth.CHECKING_OFX).encode("cp1252"))},
                data={"account": "main"})
-    assert 'accept=".csv"' in owner.get("/import").text
+    assert 'accept=".csv"' in owner.get("/data").text
     assert send_csv().status_code == 200
     assert count(data) == len(synth.CHECKING_OFX)
 
@@ -173,7 +173,7 @@ def test_an_empty_balance_is_not_zero(data):
 def test_no_account_is_chosen_for_a_csv(data):
     owner = client(OWNER)
     upload(owner)
-    assert '<select name="account" required><option value="">choisir…</option>' in owner.get("/import").text
+    assert '<select name="account" required aria-label="Compte"><option value="">choisir…</option>' in owner.get("/data").text
 
 
 @pytest.mark.parametrize("content", ['["guest@gmail.com",]', '{"a": 1}'])

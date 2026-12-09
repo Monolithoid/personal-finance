@@ -77,7 +77,7 @@ def test_the_import_page_learns_a_new_layout(monkeypatch, tmp_path):
     client.cookies.set(auth.SESSION_COOKIE, auth._signer("session").sign("owner@gmail.com").decode())
     client.post("/import", files={"file": ("x.ofx", synth.ofx(synth.CHECKING_OFX).encode("cp1252"))},
                 data={"account": "main"})
-    assert 'name="profile" required' not in client.get("/import").text
+    assert 'name="profile" required' not in client.get("/data").text
     content = other_bank(tmp_path).read_bytes()
     for expected in ("Nouveau format mémorisé", "4 déjà connues"):
         r = client.post("/import", files={"file": ("x.csv", content)}, data={"account": "main"})
