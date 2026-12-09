@@ -177,3 +177,4 @@ button.danger:hover, a.pill.danger:hover { background: #2a1516; border-color: va
 td.actions { white-space: nowrap; }
 td form:empty { display: none; }
 td input:not([type]) { width: 100%; min-width: 9rem; }
+.step .how input[inputmode] { flex: 0 1 10rem; min-width: 6rem; }

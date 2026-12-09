@@ -476,12 +476,14 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         '<p class="muted">Il est conservé dans votre base privée et joint à chaque demande d’avis.</p>'
         f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
         '<p><button class="primary">Enregistrer</button></p></form>'
-        '<form class="panel stack" method="post" action="/profile/margin">'
-        "<p>La marge de sécurité est la somme que les conseils laissent toujours de côté sur vos comptes courants.</p>"
-        f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
-        '<button class="primary">Enregistrer la marge</button></form>'
-        '<section class="panel stack"><h2>Tutoriel</h2><p>Le Conseiller IA, les pages du site et l’import, en deux minutes.</p>'
-        '<p><a class="pill" href="/?tutorial=1">Revoir le tutoriel</a></p></section>'
+        '<section class="panel"><h2>Marge de sécurité</h2>'
+        '<form class="step" method="post" action="/profile/margin"><div class="what">'
+        "<strong>Somme laissée de côté</strong><small>Les conseils la laissent toujours de côté sur vos comptes courants.</small></div>"
+        f'<div class="how"><input name="margin" inputmode="decimal" value="{margin}" aria-label="Marge de sécurité en euros"> €'
+        '<button class="primary">Enregistrer</button></div></form></section>'
+        '<section class="panel"><h2>Tutoriel</h2><div class="step"><div class="what"><strong>Découvrir le site</strong>'
+        "<small>Le Conseiller IA, les pages du site et l’import, en deux minutes.</small></div>"
+        '<div class="how"><a class="pill" href="/?tutorial=1">Revoir le tutoriel</a></div></div></section>'
         f"{_delete_panel()}{_clear_panel()}"
     )
     return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
