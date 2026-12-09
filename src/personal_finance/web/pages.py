@@ -415,18 +415,6 @@ PRIVACY = (
 )
 
 
-def _banks_form(accounts: list[dict]) -> str:
-    """The bank of each account: read in an export when it says it, otherwise typed here."""
-    forms = "".join(
-        '<form class="stack" method="post" action="/profile/bank">'
-        f'<input type="hidden" name="account" value="{escape(a["label"])}">'
-        f'<label>Banque du compte {escape(a["label"])} <input name="bank" maxlength="{service.MAX_ACCOUNT_NAME}" '
-        f'value="{escape(a["bank"] or "")}"></label><button>Enregistrer la banque</button></form>'
-        for a in accounts if not a["parent"]
-    )
-    return f'<section class="panel stack"><h2>Mes banques</h2>{forms}</section>' if forms else ""
-
-
 def _quota_panel() -> str:
     """For a guest: what is left this month, and asking the owner for more."""
     email = guest_email()
@@ -474,7 +462,6 @@ def _clear_panel() -> str:
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
     with closing(connect()) as conn:
         margin = typed(advice.get_margin(conn))
-        accounts = service.list_accounts(conn)
         if text is None:
             text = service.get_profile(conn)
     body = (
@@ -493,7 +480,6 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         "<p>La marge de sécurité est la somme que les conseils laissent toujours de côté sur vos comptes courants.</p>"
         f'<label>Marge de sécurité (€) <input name="margin" inputmode="decimal" value="{margin}"></label>'
         '<button class="primary">Enregistrer la marge</button></form>'
-        f"{_banks_form(accounts)}"
         '<section class="panel stack"><h2>Tutoriel</h2><p>Le Conseiller IA, les pages du site et l’import, en deux minutes.</p>'
         '<p><a class="pill" href="/?tutorial=1">Revoir le tutoriel</a></p></section>'
         f"{_delete_panel()}{_clear_panel()}"
@@ -561,17 +547,6 @@ def delete_account(confirm: str = Form("")) -> Response:
     response = RedirectResponse("/signin?deleted=1", status_code=303)
     auth.forget_session(response)
     return response
-
-
-@router.post("/profile/bank")
-def save_bank(account: str = Form(""), bank: str = Form("")) -> Response:
-    with closing(connect()) as conn:
-        try:
-            service.set_bank(conn, account, bank)
-        except ValueError:
-            return _profile_page('<p class="alert refused" role="alert">Banque non enregistrée : '
-                                 f"{service.MAX_ACCOUNT_NAME} caractères affichables au maximum.</p>", 400)
-    return RedirectResponse("/profile?saved=1", status_code=303)
 
 
 @router.post("/profile/margin")
