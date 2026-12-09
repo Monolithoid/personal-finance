@@ -178,3 +178,8 @@ td.actions { white-space: nowrap; }
 td form:empty { display: none; }
 td input:not([type]) { width: 100%; min-width: 9rem; }
 .step .how input[inputmode] { flex: 0 1 10rem; min-width: 6rem; }
+
+.verdict { display: inline-flex; gap: .35rem; align-items: center; white-space: nowrap; }
+.verdict button { min-width: 2.2rem; text-align: center; font-weight: 700; }
+.verdict .yes { color: var(--positive); border-color: var(--green); }
+.verdict .no { color: var(--red); border-color: var(--red); }
