@@ -14,7 +14,7 @@ from .. import advice, llm, service
 from ..money import parse_amount_auto
 from ..store import connect
 from .categories import Palette
-from .french import day, euros, month
+from .french import euros, month
 from .layout import page
 from . import advisor
 
@@ -44,26 +44,6 @@ def amount(text: str) -> int | None:
 
 def typed(cents: int | None) -> str:
     return "" if cents is None else f"{cents // 100},{cents % 100:02d}"
-
-
-def _figure(title: str, cents: int | None, note: str) -> str:
-    value = "inconnu" if cents is None else euros(cents)
-    return (f'<div class="panel card"><strong>{title}</strong><span class="figure">{value}</span>'
-            f"<small>{note}</small></div>")
-
-
-def savable_card(s: advice.Situation) -> str:
-    """The estimate of what can be put into savings at the end of the month."""
-    found = s.savable_cents
-    if found is None:
-        return _figure("Épargne possible en fin de mois", None, "il faut un solde connu et un mois complet importé")
-    note = "solde estimé à cette date, dépenses courantes comprises, moins la marge"
-    if found < s.savings_cents:
-        note += (f". Il manque {euros(s.savings_cents - found)} pour épargner {euros(s.savings_cents)}"
-                 if s.savings_cents else f". Il manque {euros(-found)} pour garder la marge")
-    elif s.savings_cents:
-        note += f". L’épargne prévue de {euros(s.savings_cents)} est couverte"
-    return _figure(f"Épargne possible au {day(s.month_end.isoformat())}", max(found, 0), note)
 
 
 def _answers(s: advice.Situation, price: int | None, monthly: int | None) -> str:
@@ -99,40 +79,37 @@ def _period(months: list[dict]) -> str:
             f"à {month(months[-1]['month'])} (au plus {advice.MONTHS}).")
 
 
-def _review(months: list[dict], focus: str) -> str:
-    """Advice without any question."""
+def _wait() -> str:
+    return ('<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
+            "Demande en cours. Gardez cette page ouverte.</p>")
+
+
+def _question(months: list[dict], instruction: str) -> str:
+    """One box: a question, or nothing for a general review."""
     if not llm.configured():
-        return ""
+        return '<p class="muted">Conseiller IA non configuré : seul le calcul ci-dessous est disponible.</p>'
     return (
-        '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Un conseil sans question</h2>'
-        f"<p>Le Conseiller IA passe en revue votre situation : ce qui mérite attention, et quoi faire. {_period(months)}</p>"
-        f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
-        '<label>Consigne (facultative) <textarea name="focus" rows="2" '
-        f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(focus)}</textarea></label>'
-        f'{advisor.reminder()}<p><button class="primary"{advisor.disabled()}>Me conseiller</button></p>'
-        '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
-        "Demande en cours. Gardez cette page ouverte.</p></form>"
+        '<form class="panel run" method="post" action="/advice/ask" data-wait><h2>Demander un conseil</h2>'
+        f'<p class="muted">{_period(months)}</p>'
+        '<label>Votre question (laissez vide pour un bilan général) <textarea name="instruction" rows="2" '
+        f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
+        f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la question.</p>'
+        f'{advisor.reminder()}<p><button class="primary"{advisor.disabled()}>Me conseiller</button></p>{_wait()}</form>'
     )
 
 
-def _question(price: str, monthly: str, instruction: str) -> str:
-    ai = '<p class="muted">Conseiller IA non configuré : seul le calcul est disponible.</p>'
+def _afford(price: str, monthly: str) -> str:
+    button = note = ""
     if llm.configured():
-        ai = (
-            f'<p class="muted">Au modèle {escape(llm.model())} sont envoyés : {_SENT}, votre profil et la consigne.</p>'
-            '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
-            f'maxlength="{advice.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
-        )
-    button = (f'<button class="primary" formaction="/advice/ask"{advisor.disabled()}>Demander conseil au Conseiller IA</button>'
-              if llm.configured() else "")
+        button = f'<button formaction="/advice/ask"{advisor.disabled()}>Demander aussi l’avis du Conseiller IA</button>'
+        note = '<p class="muted">L’avis envoie les mêmes données qu’une question.</p>'
     return (
-        f'<form class="panel run" method="post" action="/advice"{" data-wait" if llm.configured() else ""}><h2>Une question</h2>'
+        f'<form class="panel run" method="post" action="/advice"{" data-wait" if llm.configured() else ""}>'
+        "<h2>Puis-je me l’offrir ?</h2>"
         f'<label>Prix d’un achat envisagé (€) <input name="price" inputmode="decimal" value="{escape(price)}"></label>'
         '<label>Prix mensuel d’un abonnement envisagé (€) '
         f'<input name="monthly" inputmode="decimal" value="{escape(monthly)}"></label>'
-        f"{ai}{advisor.reminder() if llm.configured() else ''}<p><button>Calculer</button> {button}</p>"
-        '<p class="wait" role="status" hidden><span class="spinner" aria-hidden="true"></span>'
-        "Demande en cours. Gardez cette page ouverte.</p></form>"
+        f'{note}<p><button class="primary">Calculer</button> {button}</p>{_wait()}</form>'
     )
 
 
@@ -175,9 +152,7 @@ def _targets(lines: list[advice.Line], latest: str | None, palette: Palette) -> 
     )
 
 
-def _page(
-    notice: str = "", status: int = 200, price: str = "", monthly: str = "", instruction: str = "", focus: str = ""
-) -> HTMLResponse:
+def _page(notice: str = "", status: int = 200, price: str = "", monthly: str = "", instruction: str = "") -> HTMLResponse:
     with closing(connect()) as conn:
         s = advice.situation(conn)
         lines = advice.lines(conn, s)
@@ -188,22 +163,12 @@ def _page(
         answers = _answers(s, amount(price), amount(monthly))
     except ValueError:
         answers, status = '<p class="alert refused" role="alert">Montant illisible.</p>', 400
-    cards = (
-        '<div class="cards">'
-        + _figure("Disponible aujourd’hui", s.spare_cents,
-                  "plus bas solde attendu sur 30 jours, dépenses courantes comprises, moins la marge et l’épargne")
-        + _figure("Reste d’un mois habituel", s.left_cents, "mois médian des derniers mois complets")
-        + _figure("Marge de sécurité", s.margin_cents, '<a href="/profile">réglée dans Mon profil</a>')
-        + _figure("Épargne de fin de mois", s.savings_cents, '<a href="/profile">réglée dans Mon profil</a>')
-        + savable_card(s)
-        + "</div>"
-    )
     opinion = ""
     if said:
         text = "<br>".join(escape(said).split("\n"))
         opinion = f'<section class="panel"><h2>Dernier conseil du Conseiller IA</h2><p>{text}</p></section>'
-    body = (f"{notice}{cards}{_review(s.months, focus)}{opinion}{_question(price, monthly, instruction)}{answers}{_targets(lines, latest, palette)}"
-            '<script src="/static/wait.js" defer></script>')
+    body = (f"{notice}{_question(s.months, instruction)}{opinion}{_afford(price, monthly)}{answers}"
+            f'{_targets(lines, latest, palette)}<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Conseils", body, "/advice"), status_code=status)
 
 
@@ -223,10 +188,9 @@ def compute(price: str = Form(""), monthly: str = Form(""), instruction: str = F
 
 @router.post("/advice/ask", response_class=HTMLResponse)
 def ask(
-    price: str = Form(""), monthly: str = Form(""), instruction: str = Form(""), focus: str = Form("")
+    price: str = Form(""), monthly: str = Form(""), instruction: str = Form("")
 ) -> HTMLResponse:
-    # focus: the instruction of the review without a question, kept apart to refill its own box
-    kept = {"price": price[:30], "monthly": monthly[:30], "instruction": instruction, "focus": focus}
+    kept = {"price": price[:30], "monthly": monthly[:30], "instruction": instruction}
     try:
         cents, per_month = amount(kept["price"]), amount(kept["monthly"])
     except ValueError:
@@ -240,7 +204,7 @@ def ask(
     try:
         with closing(connect()) as conn:
             try:
-                count = advice.ask(conn, advisor.Metered(), instruction or focus, cents, per_month)
+                count = advice.ask(conn, advisor.Metered(), instruction, cents, per_month)
             except llm.LLMError:
                 return _refused("Le fournisseur du Conseiller IA n’a pas donné de réponse utilisable "
                                 "(clé, modèle ou réseau à vérifier).", 502, **kept)

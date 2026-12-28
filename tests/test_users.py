@@ -157,10 +157,10 @@ def test_a_csv_only_completes_an_account_imported_from_ofx(data):
 
     assert send_csv().status_code == 400
     assert count(data) == 0
-    assert 'accept=".csv"' not in owner.get("/data").text
+    assert 'accept=".csv"' not in owner.get("/settings").text
     owner.post("/import", files={"file": ("x.ofx", synth.ofx(synth.CHECKING_OFX).encode("cp1252"))},
                data={"account": "main"})
-    assert 'accept=".csv"' in owner.get("/data").text
+    assert 'accept=".csv"' in owner.get("/settings").text
     assert send_csv().status_code == 200
     assert count(data) == len(synth.CHECKING_OFX)
 
@@ -173,7 +173,7 @@ def test_an_empty_balance_is_not_zero(data):
 def test_no_account_is_chosen_for_a_csv(data):
     owner = client(OWNER)
     upload(owner)
-    assert '<select name="account" required aria-label="Compte"><option value="">choisir…</option>' in owner.get("/data").text
+    assert '<select name="account" required aria-label="Compte"><option value="">choisir…</option>' in owner.get("/settings").text
 
 
 @pytest.mark.parametrize("content", ['["guest@gmail.com",]', '{"a": 1}'])
@@ -196,7 +196,7 @@ def test_a_guest_deletes_their_account_and_nothing_else(data):
     quota.set_limit(GUEST, 3)
     quota.set_limit(OTHER, 4)
     guest = client(GUEST)
-    assert "Supprimer mon compte" in guest.get("/profile").text
+    assert "Supprimer mon compte" in guest.get("/settings").text
     r = delete(guest, " Guest@gmail.com ")
     assert r.status_code == 303 and r.headers["location"] == "/signin?deleted=1"
     assert "__Host-session" in r.headers["set-cookie"]
@@ -219,7 +219,7 @@ def test_a_wrong_confirmation_deletes_nothing(data, confirm):
 def test_the_owner_account_cannot_be_deleted(data):
     owner = client(OWNER)
     upload(owner)
-    assert "Supprimer mon compte" not in owner.get("/profile").text
+    assert "Supprimer mon compte" not in owner.get("/settings").text
     assert delete(owner, OWNER).status_code == 403
     assert count(data) == len(synth.CHECKING_OFX)
 

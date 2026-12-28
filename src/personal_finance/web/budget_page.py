@@ -5,18 +5,16 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import timedelta
 from html import escape
-from statistics import median
 
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import advice, budget, llm, service, survival
+from .. import budget, llm, service, survival
 from ..store import connect
 from . import advisor
-from .advice_page import savable_card
-from .budget_charts import balance_chart, months_chart, split_bars
+from .budget_charts import balance_chart
 from .categories import Palette
-from .french import day, euros, month
+from .french import day, euros
 from .layout import page
 
 CADENCE = {1: "tous les mois", 3: "tous les trimestres", 12: "tous les ans"}
@@ -65,8 +63,7 @@ def _horizon(p: budget.Projection) -> list[str]:
     return [day((p.as_of + timedelta(days=n)).isoformat()) for n in range(budget.HORIZON_DAYS + 1)]
 
 
-def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None,
-                savable: str) -> str:
+def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None) -> str:
     if p is None:
         return ('<p class="alert">Aucun solde connu pour un compte courant : importez un export CSV du compte '
                 "pour obtenir la projection.</p>")
@@ -81,7 +78,6 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
         cards += _figure("Avec les dépenses courantes", p.result_cents - everyday,
                          f"en retirant aussi {euros(everyday)} d’un mois habituel")
         series.append(("Avec les dépenses courantes", "c2", budget.balance_path(p, everyday)))
-        cards += savable
     rows = [
         [(escape(day(u.on.isoformat())), "nowrap"), (escape(u.item.label), ""),
          _category(u.item.category, palette), _money(u.item.amount_cents)]
@@ -123,9 +119,18 @@ def _propose(items: list[budget.Recurring]) -> str:
     )
 
 
+def _views(subscribed: bool) -> str:
+    """The switch between everything that comes back and the subscriptions."""
+    def link(href: str, name: str, current: bool) -> str:
+        return f'<a class="pill" href="{href}#recurring"{' aria-current="true"' if current else ""}>{name}</a>'
+
+    return (f'<nav class="views" aria-label="Affichage">{link("/budget", "Tout", not subscribed)}'
+            f'{link("/budget?vue=abonnements", "Abonnements", subscribed)}</nav>')
+
+
 def _recurring(items: list[budget.Recurring], palette: Palette) -> str:
     if not items:
-        return ('<section class="panel" id="recurring"><h2>Ce qui revient régulièrement</h2>'
+        return (f'<section class="panel" id="recurring"><h2>Prélèvements et revenus réguliers</h2>{_views(False)}'
                 "<p>Rien de détecté pour l’instant (il faut quelques mois d’opérations).</p></section>")
     rows = [
         [(escape(r.label), ""), _category(r.category, palette), (escape(r.account), ""), (CADENCE[r.months], "nowrap"),
@@ -144,7 +149,7 @@ def _recurring(items: list[budget.Recurring], palette: Palette) -> str:
     # amounts of different paces do not add up: only the monthly column is totalled
     total = [("TOTAL", ""), *[("", "")] * 5, _money(sum(r.monthly_cents for r in items)), ("", "")]
     return (
-        '<section class="panel decide" id="recurring"><h2>Ce qui revient régulièrement</h2>'
+        f'<section class="panel decide" id="recurring"><h2>Prélèvements et revenus réguliers</h2>{_views(False)}'
         f"<p>{told}.</p>{_propose(items)}"
         f'<form class="decide" method="post" action="/budget/survival">{_table(head, rows, total)}'
         '<p><button class="primary">Enregistrer la survie administrative</button></p></form></section>'
@@ -152,7 +157,7 @@ def _recurring(items: list[budget.Recurring], palette: Palette) -> str:
 
 
 def _subscriptions(items: list[budget.Subscription]) -> str:
-    title = '<section class="panel"><h2>Abonnements</h2>'
+    title = f'<section class="panel" id="recurring"><h2>Prélèvements et revenus réguliers</h2>{_views(True)}'
     told = ('<p class="muted">Ce qui est classé « abonnement » (catégorie ou sous-catégorie), payé sur les '
             "12 derniers mois importés.</p>")
     if not items:
@@ -169,65 +174,18 @@ def _subscriptions(items: list[budget.Subscription]) -> str:
     return f"{title}{told}{_table(head, rows, foot)}</section>"
 
 
-def _charges(used: list[str], charges: list[budget.Charge]) -> str:
-    if not used or not charges:
-        return ('<section class="panel"><h2>Charges d’un mois habituel</h2>'
-                "<p>Il faut au moins un mois complet importé.</p></section>")
-    parts = [(c.category or "sans catégorie", c.survival_cents, c.fixed_cents - c.survival_cents, c.everyday_cents)
-             for c in charges]
-    rows = [
-        [(escape(name), ""), *[(euros(v), "amount") for v in (*values, sum(values))]]
-        for name, *values in parts
-    ]
-    sums = [sum(line[i] for line in parts) for i in (1, 2, 3)]
-    total = [("TOTAL", ""), *[(euros(v), "amount") for v in (*sums, sum(sums))]]
-    head = [("Catégorie", False), ("Survie administrative", True), ("Autre récurrent", True), ("Courant", True),
-            ("Par mois", True)]
-    return (
-        '<section class="panel"><h2>Charges d’un mois habituel</h2>'
-        '<p class="muted">Récurrent : part mensuelle de ce qui revient régulièrement, la survie administrative '
-        '(<a href="#recurring">à cocher plus bas</a>) en rouge. Courant : mois médian du reste, de '
-        f"{escape(month(used[0]))} à {escape(month(used[-1]))}. Une dépense présente moins d’un mois sur deux n’y "
-        "compte pas ; les virements vers vos autres comptes y comptent.</p>"
-        f"{split_bars(parts)}{_table(head, rows, total)}</section>"
-    )
-
-
-def _months(months: list[dict]) -> str:
-    if not months:
-        return ""
-    rows = [
-        [(escape(month(m["month"])), "nowrap"), (euros(m["income"]), "amount"), (euros(m["spending"]), "amount"),
-         _money(m["left"])]
-        for m in reversed(months)
-    ]
-    usual = int(median(m["left"] for m in months))
-    worst = min(months, key=lambda m: m["left"])
-    head = [("Mois", False), ("Entrées", True), ("Sorties", True), ("Reste", True)]
-    return (
-        '<section class="panel"><h2>Mois complets</h2>'
-        f"<p>Reste d’un mois habituel : {euros(usual, plus=True)}. Mois le plus faible : "
-        f"{escape(month(worst['month']))}, {euros(worst['left'], plus=True)}.</p>"
-        '<p class="muted">Les virements vers vos autres comptes comptent comme des sorties.</p>'
-        f"{months_chart(months)}{_table(head, rows)}</section>"
-    )
-
-
-def _page(notice: str = "", status: int = 200) -> HTMLResponse:
+def _page(notice: str = "", status: int = 200, subscribed: bool = False) -> HTMLResponse:
     with closing(connect()) as conn:
         items = budget.recurring(conn)
         projection = budget.projection(conn, items)
         due = budget.card_due(conn)
-        months = budget.months_overview(conn)
         used, charges = budget.usual_charges(conn, items)
         palette = Palette(*service.category_ranking(conn))
-        subscribed = budget.subscriptions(conn)
-        savable = savable_card(advice.situation(conn))
+        listed = _subscriptions(budget.subscriptions(conn)) if subscribed else _recurring(items, palette)
     everyday = sum(c.everyday_cents for c in charges) if used else None
-    body = (notice + _projection(projection, due, palette, everyday, savable) + _charges(used, charges)
-            + _months(months) + _recurring(items, palette) + _subscriptions(subscribed)
+    body = (notice + _projection(projection, due, palette, everyday) + listed
             + '<script src="/static/wait.js" defer></script>')
-    return HTMLResponse(page("Budget", body, "/budget"), status_code=status)
+    return HTMLResponse(page("À venir", body, "/budget"), status_code=status)
 
 
 def _refused(text: str, status: int = 400) -> HTMLResponse:
@@ -235,8 +193,9 @@ def _refused(text: str, status: int = 400) -> HTMLResponse:
 
 
 @router.get("/budget", response_class=HTMLResponse)
-def show(saved: str = "") -> HTMLResponse:
-    return _page('<p class="notice toast" role="status">Survie administrative enregistrée.</p>' if saved else "")
+def show(saved: str = "", vue: str = "") -> HTMLResponse:
+    return _page('<p class="notice toast" role="status">Survie administrative enregistrée.</p>' if saved else "",
+                 subscribed=vue == "abonnements")
 
 
 @router.post("/budget/survival")
@@ -264,4 +223,4 @@ def ask() -> HTMLResponse:
     finally:
         advisor.RUNNING.release()
     return _page(f'<p class="notice" role="status">{count} prélèvements proposés, cochés dans '
-                 '<a href="#recurring">Ce qui revient régulièrement</a> : vérifiez puis enregistrez.</p>')
+                 '<a href="#recurring">Prélèvements et revenus réguliers</a> : vérifiez puis enregistrez.</p>')

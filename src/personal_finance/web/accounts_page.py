@@ -1,5 +1,5 @@
-"""The accounts page: what is owned, one card per account, money in and out over a year,
-the spending of a chosen month, and the balances over time."""
+"""The home page, "where do I stand": three figures, one card per account and the spending
+of a chosen month."""
 
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from fastapi.responses import HTMLResponse
 
 from .. import advice, budget, service
 from ..store import connect, is_guest
-from .budget_charts import balance_chart
-from .budget_page import card_note
-from .categories import Palette, category_bars, spending_charts
+from .categories import Palette, category_bars
 from .french import KINDS, day, euros, month
 from .layout import page
 from . import tutorial_page
@@ -67,13 +65,28 @@ def _card(account: dict, cards: list[dict], balances: dict, totals: dict) -> str
     )
 
 
-def _figure(title: str, cents: int, note: str) -> str:
-    return (f'<div class="panel card"><strong>{title}</strong><span class="figure">{euros(cents)}</span>'
+def _figure(title: str, cents: int | None, note: str) -> str:
+    value = "inconnu" if cents is None else euros(cents)
+    return (f'<div class="panel card"><strong>{title}</strong><span class="figure">{value}</span>'
             f"<small>{note}</small></div>")
 
 
-def _overview(accounts: list[dict], balances: dict, due: budget.CardDue | None) -> str:
-    """What is owned according to the latest balances, and what the card will take."""
+def _savable(s: advice.Situation) -> str:
+    """The estimate of what can be put into savings at the end of the month."""
+    found = s.savable_cents
+    if found is None:
+        return _figure("Épargne possible en fin de mois", None, "il faut un solde connu et un mois complet importé")
+    note = "solde estimé à cette date, dépenses courantes comprises, moins la marge"
+    if found < s.savings_cents:
+        note += (f". Il manque {euros(s.savings_cents - found)} pour épargner {euros(s.savings_cents)}"
+                 if s.savings_cents else f". Il manque {euros(-found)} pour garder la marge")
+    elif s.savings_cents:
+        note += f". L’épargne prévue de {euros(s.savings_cents)} est couverte"
+    return _figure(f"Épargne possible au {day(s.month_end.isoformat())}", max(found, 0), note)
+
+
+def _overview(accounts: list[dict], balances: dict, s: advice.Situation) -> str:
+    """What is owned according to the latest balances, what can be spent and saved."""
     held = [a["label"] for a in accounts if a["kind"] != "card"]
     known = [balances[label] for label in held if label in balances]
     if not known:
@@ -84,16 +97,15 @@ def _overview(accounts: list[dict], balances: dict, due: budget.CardDue | None) 
     missing = len(held) - len(known)
     if missing:
         note += f" · {missing} compte{'s' if missing > 1 else ''} sans solde, non compté{'s' if missing > 1 else ''}"
-    figures = _figure("Total des soldes", total, note)
-    if due and due.statement:  # without a known card debit, nothing can be taken off
-        figures += _figure("Carte à débiter", due.cents, card_note(due))
-        figures += _figure("Reste après la carte", total - due.cents, "total des soldes moins la carte à débiter")
-    return f'<div class="cards">{figures}</div>'
+    spare = ("plus bas solde attendu sur 30 jours, dépenses courantes comprises, moins la marge et l’épargne "
+             '(<a href="/settings#money">réglées ici</a>)')
+    return (f'<div class="cards">{_figure("Total des soldes", total, note)}'
+            f'{_figure("Disponible aujourd’hui", s.spare_cents, spare)}{_savable(s)}</div>')
 
 
 def _accounts(accounts: list[dict], balances: dict, totals: dict) -> str:
     if not accounts:
-        start = '<p>Aucun compte pour l’instant. <a href="/data#import">Importez un fichier OFX</a> de votre banque.</p>'
+        start = '<p>Aucun compte pour l’instant. <a href="/settings#import">Importez un fichier OFX</a> de votre banque.</p>'
         return start + (PRIVACY if is_guest() else "")
     labels = {a["label"] for a in accounts}
     top = [a for a in accounts if a["parent"] not in labels]
@@ -157,14 +169,15 @@ def _month_panel(
     )
 
 
-def _balances(history: dict[str, list[tuple[str, int]]]) -> str:
-    charts = "".join(
-        f'<section class="panel"><h2>Solde en fin de mois : {escape(label)}</h2>'
-        f'{balance_chart([month(key) for key, _ in points], [(escape(label), "c3", [c for _, c in points])])}</section>'
-        for label, points in history.items()
-        if len(points) > 1
-    )
-    return charts
+def marks_by_month(conn, months: list) -> tuple[dict, dict]:
+    """Per month then category, the administrative survival (what is paid and what is still
+    to come), and the part still to come."""
+    survival = budget.survival_spending(conn)
+    coming = budget.survival_expected(budget.recurring(conn), [key for key, _ in months])
+    for key, totals in coming.items():
+        paid = survival.get(key, {})
+        survival[key] = {c: paid.get(c, 0) + totals.get(c, 0) for c in paid.keys() | totals.keys()}
+    return survival, coming
 
 
 def _page(asked: str = "", tutorial: str = "") -> HTMLResponse:
@@ -173,25 +186,19 @@ def _page(asked: str = "", tutorial: str = "") -> HTMLResponse:
         accounts = service.list_accounts(conn)
         balances = service.account_balances(conn)
         totals = service.latest_month_totals(conn)
-        due = budget.card_due(conn)
+        situation = advice.situation(conn)
         palette = Palette(*service.category_ranking(conn))
         months = service.monthly_spending(conn, None)
         income = service.monthly_income(conn)
-        history = service.balance_history(conn)
         targets = advice.targets(conn)
         chosen = _chosen(months, asked)
-        survival = budget.survival_spending(conn)
-        coming = budget.survival_expected(budget.recurring(conn), [key for key, _ in months])
-    for key, totals in coming.items():  # the marks show what is paid and what is still to come
-        paid = survival.get(key, {})
-        survival[key] = {c: paid.get(c, 0) + totals.get(c, 0) for c in paid.keys() | totals.keys()}
+        survival, coming = marks_by_month(conn, months)
     body = (
-        tutorial_page.wanted(tutorial) + told + _overview(accounts, balances, due) + _accounts(accounts, balances, totals)
-        + spending_charts(months[-12:], income, palette, chosen, survival) + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}), coming.get(chosen, {}))
-        + _balances(history)
+        tutorial_page.wanted(tutorial) + told + _overview(accounts, balances, situation) + _accounts(accounts, balances, totals)
+        + _month_panel(months, income, chosen, palette, targets, survival.get(chosen, {}), coming.get(chosen, {}))
         + ('<script src="/static/filters.js" defer></script>' if months else "")
     )
-    return HTMLResponse(page("Comptes", body, "/"))
+    return HTMLResponse(page("Accueil", body, "/"))
 
 
 @router.get("/", response_class=HTMLResponse)

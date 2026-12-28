@@ -283,12 +283,12 @@ def _ask_form(year: int, instruction: str) -> str:
     if not llm.configured():
         return '<p class="muted">Conseiller IA non configuré : seules les suggestions de pensions par règles sont affichées.</p>'
     return (
-        '<form class="panel run" method="post" action="/support/ask" data-wait>'
+        '<form class="run" method="post" action="/support/ask" data-wait>'
         f'<input type="hidden" name="year" value="{year}">'
         f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les prénoms et dates de naissance des '
         "enfants, vos dépenses et vos rentrées de l’année (libellés aux chiffres et références masqués, dates, montants, "
         "les plus grosses d’abord), les pensions déjà rattachées ou retenues, votre profil et la consigne. Il propose, vous "
-        "décidez. Précisez votre situation dans « Mon profil » ou la consigne : garde des enfants, emploi, "
+        "décidez. Précisez votre situation dans « Réglages » ou la consigne : garde des enfants, emploi, "
         "logement.</p>"
         '<label>Consigne (facultative) <textarea name="instruction" rows="2" '
         f'maxlength="{support.MAX_INSTRUCTION}">\n{escape(instruction)}</textarea></label>'
@@ -384,7 +384,7 @@ def _csv(people: list[support.Child], year: int, summary: str, found: list[taxes
 
 
 def _page(year: str | int | None = None, query: str = "", notice: str = "", status: int = 200,
-          instruction: str = "", opened: str = "", received_query: str = "") -> HTMLResponse:
+          instruction: str = "", opened: str = "", received_query: str = "", asked: bool = False) -> HTMLResponse:
     query = query[:60] if query.strip() else ""
     with closing(connect()) as conn:
         known = support.years(conn)
@@ -398,8 +398,9 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
                     tied.setdefault(item.transaction_id, set()).add(child.id)
             sections += "".join(_child_panel(c, people, tied, chosen, query, str(c.id) == opened) for c in people)
             sections += _candidates(conn, people, chosen, query)
-        sections += _received(conn, chosen, received_query[:60] if received_query.strip() else "")
-        sections += _leads_section(taxes.summary(conn, chosen), taxes.leads(conn, chosen), chosen, query)
+        paid = sections
+        others = _received(conn, chosen, received_query[:60] if received_query.strip() else "")
+        others += _leads_section(taxes.summary(conn, chosen), taxes.leads(conn, chosen), chosen, query)
     choices = "".join(
         f'<option value="{y}"{" selected" if y == chosen else ""}>{y}</option>' for y in (known or [chosen])
     )
@@ -416,10 +417,14 @@ def _page(year: str | int | None = None, query: str = "", notice: str = "", stat
         if people else ""
     )
     export = f'<p><a href="/support/export.csv?year={chosen}">Télécharger le détail {chosen} (CSV)</a></p>'
+    children = _children_form(people, chosen, query)
+    needed = not people or any(not c.birth_date for c in people)  # unfolded, and then first
     body = (
-        f"{notice}{top}{export}{_ask_form(chosen, instruction)}<h2>Pensions alimentaires</h2>{_children_form(people, chosen, query)}{recap}"
-        f"{_boxes_panel(people, chosen)}"
-        f"{sections}"
+        f"{notice}{top}<h2>Pensions alimentaires versées</h2>{children if needed else ''}{recap}{paid}"
+        f"{_boxes_panel(people, chosen)}{'' if needed else children}{others}"
+        f'<details class="panel"{" open" if asked else ""}><summary>Demander au Conseiller IA</summary>'
+        f"{_ask_form(chosen, instruction)}</details>"
+        f'<details class="panel"><summary>Exporter</summary>{export}</details>'
         '<script src="/static/filters.js" defer></script><script src="/static/wait.js" defer></script>'
     )
     return HTMLResponse(page("Impôts", body, "/support"), status_code=status)
@@ -529,7 +534,7 @@ def leads(do: str = Form(""), tx: list[int] = Form([]), seen: list[int] = Form([
 @router.post("/support/ask", response_class=HTMLResponse)
 def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
     def refused(text: str, status: int) -> HTMLResponse:
-        return _page(year, "", f'<p class="alert refused" role="alert">{text}</p>', status, instruction)
+        return _page(year, "", f'<p class="alert refused" role="alert">{text}</p>', status, instruction, asked=True)
 
     if not llm.configured():
         return refused("Conseiller IA non configuré.", 400)
@@ -557,4 +562,4 @@ def ask(year: str = Form(""), instruction: str = Form("")) -> HTMLResponse:
     finally:
         _running.release()
     text = f"{kept} opération(s) proposée(s), à examiner." if kept else "Aucune nouvelle opération proposée."
-    return _page(year, "", f'<p class="notice" role="status">{text}</p>', instruction=instruction)
+    return _page(year, "", f'<p class="notice" role="status">{text}</p>', instruction=instruction, asked=True)

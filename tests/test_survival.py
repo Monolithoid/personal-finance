@@ -78,13 +78,16 @@ def test_subscriptions_are_what_is_filed_as_such(conn, tmp_path):
 def test_pages(client, data, tmp_path):
     conn = connect(data / "finance.sqlite")
     load(conn, tmp_path, HISTORY)
-    before = client.get("/budget").text
-    assert "<h2>Abonnements</h2>" in before and 'class="survival"' not in client.get("/").text
+    subscribed = client.get("/budget?vue=abonnements").text
+    assert 'aria-current="true">Abonnements</a>' in subscribed and "<h2>Prélèvements et revenus réguliers</h2>" in subscribed
+    assert 'class="survival"' not in client.get("/").text
     key = debit(conn).key
     done = client.post("/budget/survival", data={"key": key, "survival": key})
-    assert '<rect class="survival"' in done.text and "de survie administrative" in done.text
+    assert "de survie administrative" in done.text
+    assert '<rect class="survival"' in client.get("/history").text
     march = client.get("/", params={"month": "2026-03"}).text
-    assert march.count('<rect class="survival" x="15"') == 4 and "mars 2026 · survie administrative" in march
+    history = client.get("/history").text
+    assert history.count('<rect class="survival" x="15"') == 4 and "mars 2026 · survie administrative" in history
     assert '<rect class="survival"' in march and "Survie administrative 10,00\xa0€" in march
     april = client.get("/").text  # the debit of April is not there yet
     assert "Survie administrative 10,00\xa0€ · 10,00\xa0€ pas encore payés" in april

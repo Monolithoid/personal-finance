@@ -393,9 +393,9 @@ def test_filters_to_correct_and_disagreements(client, ledger):
 
 def test_profile_is_saved_escaped_and_sent(client, ledger, monkeypatch):
     text = "Deux enfants </textarea><b>x\r\nVoiture inventée, courses chez Magasin Exemple\r\na.person@example.org"
-    assert client.post("/profile", data={"profile": text}, follow_redirects=False).headers["location"] == "/profile?saved=1"
-    page = client.get("/profile", params={"saved": "1"}).text
-    assert "Profil enregistré" in page and "Deux enfants &lt;/textarea&gt;" in page and "</textarea><b>" not in page
+    assert client.post("/profile", data={"profile": text}, follow_redirects=False).headers["location"] == "/settings?saved=1"
+    page = client.get("/settings", params={"saved": "1"}).text
+    assert "Réglages enregistrés" in page and "Deux enfants &lt;/textarea&gt;" in page and "</textarea><b>" not in page
     fake = Fake()
     categorize.propose(ledger, fake)
     sent = json.loads(fake.prompts[0])["owner_context"]
@@ -413,13 +413,13 @@ def test_profile_is_saved_escaped_and_sent(client, ledger, monkeypatch):
 def test_profile_is_closed_to_visitors(data):
     anonymous = TestClient(app, base_url="https://testserver")
     assert anonymous.post("/profile", data={"profile": "x"}).status_code == 401
-    assert anonymous.get("/profile", follow_redirects=False).headers["location"] == "/signin"
+    assert anonymous.get("/settings", follow_redirects=False).headers["location"] == "/signin"
 
 
 def test_profile_has_its_own_tab(client, ledger):
-    assert '<a href="/profile">Mon profil</a>' in client.get("/transactions").text
+    assert '<a href="/settings">Réglages</a>' in client.get("/transactions").text
     assert "<textarea" not in client.get("/transactions").text
-    assert '<a href="/profile" aria-current="page">Mon profil</a>' in client.get("/profile").text
+    assert '<a href="/settings" aria-current="page">Réglages</a>' in client.get("/settings").text
 
 
 def test_pages_are_numbered_above_and_below(client, ledger):
@@ -564,7 +564,7 @@ def test_a_stale_page_decides_nothing(client, ledger):
 
 
 def test_profile_page_warns_above_the_text(client, ledger):
-    page = client.get("/profile").text
+    page = client.get("/settings").text
     assert page.index("Rappel : ce profil est envoyé") < page.index("<textarea")
 
 

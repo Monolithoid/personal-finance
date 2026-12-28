@@ -72,7 +72,7 @@ def _ask_form(instruction: str) -> str:
     if not llm.configured():
         return '<p class="muted">Conseiller IA non configuré : seules les règles ci-dessous s’appliquent.</p>'
     return (
-        '<form class="panel run" method="post" action="/checks/analyse" data-wait>'
+        '<form class="run" method="post" action="/checks/analyse" data-wait>'
         f'<p class="muted">Sont envoyés au modèle {escape(llm.model())} : les mouvements listés non jugés normaux '
         "(libellé aux chiffres et références masqués, pas les noms, montants, écarts en jours), votre profil et "
         "la consigne. Il donne un avis, il ne classe rien.</p>"
@@ -84,7 +84,7 @@ def _ask_form(instruction: str) -> str:
     )
 
 
-def _page(notice: str = "", status: int = 200, instruction: str = "") -> HTMLResponse:
+def _page(notice: str = "", status: int = 200, instruction: str = "", asked: bool = False) -> HTMLResponse:
     with closing(connect()) as conn:
         items = checks.findings(conn)
         said = checks.summary(conn)
@@ -102,13 +102,14 @@ def _page(notice: str = "", status: int = 200, instruction: str = "") -> HTMLRes
     opinion = ""
     if said:
         lines = "<br>".join(escape(said).split("\n"))
-        opinion = f'<section class="panel"><h2>Dernière analyse du Conseiller IA</h2><p>{lines}</p></section>'
+        opinion = f"<h2>Dernière analyse du Conseiller IA</h2><p>{lines}</p>"
     body = (
         f"{notice}"
         f'<p class="muted">Repérés par des règles fixes sur les {checks.RECENT_DAYS} derniers jours importés de chaque '
         "compte ; ceux marqués « à vérifier » restent listés. Une règle peut se tromper ou ne rien voir.</p>"
-        f"{_ask_form(instruction)}{opinion}"
         f'<form class="decide" method="post" action="/checks">{sections}</form>'
+        f'<details class="panel"{" open" if asked else ""}><summary>Demander l’avis du Conseiller IA</summary>'
+        f"{_ask_form(instruction)}{opinion}</details>"
         '<script src="/static/wait.js" defer></script>'
     )
     return HTMLResponse(page("Vérifications", body, "/checks"), status_code=status)
@@ -131,7 +132,7 @@ def decide(normal: str = Form(""), verify: str = Form(""), reset: str = Form("")
 @router.post("/checks/analyse", response_class=HTMLResponse)
 def analyse(instruction: str = Form("")) -> HTMLResponse:
     def refused(text: str, status: int) -> HTMLResponse:
-        return _page(f'<p class="alert refused" role="alert">{text}</p>', status, instruction)
+        return _page(f'<p class="alert refused" role="alert">{text}</p>', status, instruction, asked=True)
 
     if not llm.configured():
         return refused("Conseiller IA non configuré.", 400)
@@ -149,4 +150,4 @@ def analyse(instruction: str = Form("")) -> HTMLResponse:
     finally:
         _running.release()
     text = f"Analyse reçue : un avis sur {done} mouvements." if done else "Aucun avis reçu sur un mouvement."
-    return _page(f'<p class="notice" role="status">{text}</p>', instruction=instruction)
+    return _page(f'<p class="notice" role="status">{text}</p>', instruction=instruction, asked=True)

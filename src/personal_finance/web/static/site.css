@@ -183,3 +183,7 @@ td input:not([type]) { width: 100%; min-width: 9rem; }
 .verdict button { min-width: 2.2rem; text-align: center; font-weight: 700; }
 .verdict .yes { color: var(--positive); border-color: var(--green); }
 .verdict .no { color: var(--red); border-color: var(--red); }
+
+.views { gap: .5rem; margin-bottom: 1rem; }
+.views a { min-height: 32px; }
+.views a[aria-current] { background: var(--text); border-color: var(--text); color: #15171c; font-weight: 600; }

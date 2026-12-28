@@ -75,7 +75,7 @@ def test_nothing_is_asked_once_the_limit_is_reached(answers, action):
     guest = client(GUEST)
     upload(guest)
     shown = guest.get(BUTTONS[action]).text
-    assert " disabled>" in shown and 'href="/profile#advisor"' in shown
+    assert " disabled>" in shown and 'href="/settings#advisor"' in shown
     data = {"categories": "(none)"} if action == "/proposals/run" else {}
     assert guest.post(action, data=data).status_code == 429
     assert not answers
@@ -85,7 +85,7 @@ def test_the_guest_asks_and_the_owner_grants():
     quota.set_limit(GUEST, 0)
     guest, owner = client(GUEST), client(OWNER)
     assert guest.post("/profile/more").status_code == 303
-    assert "transmise" in guest.get("/profile").text
+    assert "transmise" in guest.get("/settings").text
     assert "Administration (1)" in owner.get("/").text
     assert owner.post("/admin/grant", data={"email": GUEST, "more": "30"}).status_code == 303
     assert quota.get(GUEST).remaining == 30 and not quota.get(GUEST).asked
@@ -121,6 +121,6 @@ def test_unreadable_counters_give_nothing_and_are_kept(data):
 
 
 def test_guests_are_told_about_privacy_on_import_and_profile():
-    for path in ("/data", "/profile"):
+    for path in ("/settings",):
         assert "s’engage à ne pas le faire" in client(GUEST).get(path).text
         assert "s’engage" not in client(OWNER).get(path).text
