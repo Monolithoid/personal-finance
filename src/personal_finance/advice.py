@@ -12,6 +12,7 @@ bank reference.
 
 from __future__ import annotations
 
+import calendar
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ class Situation:
     months: list[dict]
     charges: list[budget.Charge]
     recurring: list[budget.Recurring]
+    savings_cents: int = 0  # put into savings at the end of each month, set by the owner
 
     @property
     def left_cents(self) -> int | None:
@@ -57,16 +59,53 @@ class Situation:
     @property
     def spare_cents(self) -> int | None:
         """What could be spent today: the lowest balance expected over the coming weeks,
-        everyday spending included, less the margin."""
+        everyday spending included, less the margin and the savings."""
+        path = self._path()
+        return None if path is None else min(path) - self.margin_cents - self.savings_cents
+
+    @property
+    def month_end(self) -> date | None:
+        """The last day of the month of the latest known balance."""
+        if self.projection is None:
+            return None
+        day = self.projection.as_of
+        return day.replace(day=calendar.monthrange(day.year, day.month)[1])
+
+    @property
+    def savable_cents(self) -> int | None:
+        """What could go into savings at `month_end`: the balance expected then, everyday
+        spending included, less the margin. Negative: the margin itself would be short."""
+        path = self._path()
+        if path is None:
+            return None
+        return path[(self.month_end - self.projection.as_of).days] - self.margin_cents
+
+    def _path(self) -> list[int] | None:
         if self.projection is None or not self.months:
             return None
-        everyday = sum(c.everyday_cents for c in self.charges)
-        return min(budget.balance_path(self.projection, everyday)) - self.margin_cents
+        return budget.balance_path(self.projection, sum(c.everyday_cents for c in self.charges))
+
+
+def _setting(conn: sqlite3.Connection, name: str) -> int:
+    row = conn.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+    return int(row[0]) if row else 0
+
+
+def _set(conn: sqlite3.Connection, name: str, cents: int) -> None:
+    with conn:
+        conn.execute(
+            """INSERT INTO settings (name, value) VALUES (?, ?)
+               ON CONFLICT (name) DO UPDATE SET value = excluded.value""",
+            (name, str(_amount(cents))),
+        )
 
 
 def get_margin(conn: sqlite3.Connection) -> int:
-    row = conn.execute("SELECT value FROM settings WHERE name = 'margin_cents'").fetchone()
-    return int(row[0]) if row else 0
+    return _setting(conn, "margin_cents")
+
+
+def get_savings(conn: sqlite3.Connection) -> int:
+    return _setting(conn, "savings_cents")
 
 
 def _amount(cents: int) -> int:
@@ -76,19 +115,18 @@ def _amount(cents: int) -> int:
 
 
 def set_margin(conn: sqlite3.Connection, cents: int) -> None:
-    with conn:
-        conn.execute(
-            """INSERT INTO settings (name, value) VALUES ('margin_cents', ?)
-               ON CONFLICT (name) DO UPDATE SET value = excluded.value""",
-            (str(_amount(cents)),),
-        )
+    _set(conn, "margin_cents", cents)
+
+
+def set_savings(conn: sqlite3.Connection, cents: int) -> None:
+    _set(conn, "savings_cents", cents)
 
 
 def situation(conn: sqlite3.Connection) -> Situation:
     items = budget.recurring(conn)
     _, charges = budget.usual_charges(conn, items, MONTHS)
     return Situation(get_margin(conn), budget.projection(conn, items), budget.months_overview(conn, MONTHS),
-                     charges, items)
+                     charges, items, get_savings(conn))
 
 
 @dataclass(frozen=True)
@@ -105,12 +143,13 @@ def purchase(s: Situation, price_cents: int) -> Purchase | None:
     price = _amount(price_cents)
     if price <= spare:
         return Purchase(price, True, 0)
-    return Purchase(price, False, -((spare - price) // left) if left > 0 else None)
+    free = left - s.savings_cents  # what goes into savings does not pay for the purchase
+    return Purchase(price, False, -((spare - price) // free) if free > 0 else None)
 
 
 def subscription(s: Situation, monthly_cents: int) -> int | None:
-    """What a usual month would still leave with this more to pay."""
-    return None if s.left_cents is None else s.left_cents - _amount(monthly_cents)
+    """What a usual month would still leave with this more to pay, savings set aside."""
+    return None if s.left_cents is None else s.left_cents - s.savings_cents - _amount(monthly_cents)
 
 
 # --- targets -------------------------------------------------------------------------------
@@ -191,7 +230,8 @@ SYSTEM = (
     "already computed: quote them as they are, never compute new totals or invent amounts. "
     "answer: in French, short paragraphs or lines starting with '- ', no markdown headings; "
     "answer owner_request when given, and purchase or subscription when present, saying what "
-    "the figures assume. When none of those is given, review the whole situation unprompted: "
+    "the figures assume. monthly_savings_goal is what the owner puts into savings at the end "
+    "of each month: like safety_margin, it is not money to spend. When none of those is given, review the whole situation unprompted: "
     "how healthy it looks, what deserves attention (seasonal months included), then two to four concrete actions, the "
     "most useful first. operations_by_label adds up the operations of the complete months per "
     "label (negative = money spent): use it to say clearly where the money goes, naming payees, "
@@ -395,7 +435,9 @@ def figures(s: Situation, table: list[Line], price_cents: int | None = None, mon
     survival = {c.category: c.survival_cents for c in s.charges}
     data: dict = {
         "safety_margin": _euros(s.margin_cents),
-        "spare_today_after_margin": _euros(s.spare_cents),
+        "monthly_savings_goal": _euros(s.savings_cents),
+        "spare_today_after_margin_and_savings": _euros(s.spare_cents),
+        "possible_savings_at_end_of_current_month": _euros(s.savable_cents),
         "left_by_usual_month": _euros(s.left_cents),
         "balance": _euros(p.balance_cents) if p else None,
         "card_owed": _euros(p.card_cents) if p else None,

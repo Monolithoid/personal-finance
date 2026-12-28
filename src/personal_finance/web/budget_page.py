@@ -10,9 +10,10 @@ from statistics import median
 from fastapi import APIRouter, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import budget, llm, service, survival
+from .. import advice, budget, llm, service, survival
 from ..store import connect
 from . import advisor
+from .advice_page import savable_card
 from .budget_charts import balance_chart, months_chart, split_bars
 from .categories import Palette
 from .french import day, euros, month
@@ -64,7 +65,8 @@ def _horizon(p: budget.Projection) -> list[str]:
     return [day((p.as_of + timedelta(days=n)).isoformat()) for n in range(budget.HORIZON_DAYS + 1)]
 
 
-def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None) -> str:
+def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette: Palette, everyday: int | None,
+                savable: str) -> str:
     if p is None:
         return ('<p class="alert">Aucun solde connu pour un compte courant : importez un export CSV du compte '
                 "pour obtenir la projection.</p>")
@@ -79,6 +81,7 @@ def _projection(p: budget.Projection | None, due: budget.CardDue | None, palette
         cards += _figure("Avec les dépenses courantes", p.result_cents - everyday,
                          f"en retirant aussi {euros(everyday)} d’un mois habituel")
         series.append(("Avec les dépenses courantes", "c2", budget.balance_path(p, everyday)))
+        cards += savable
     rows = [
         [(escape(day(u.on.isoformat())), "nowrap"), (escape(u.item.label), ""),
          _category(u.item.category, palette), _money(u.item.amount_cents)]
@@ -219,8 +222,9 @@ def _page(notice: str = "", status: int = 200) -> HTMLResponse:
         used, charges = budget.usual_charges(conn, items)
         palette = Palette(*service.category_ranking(conn))
         subscribed = budget.subscriptions(conn)
+        savable = savable_card(advice.situation(conn))
     everyday = sum(c.everyday_cents for c in charges) if used else None
-    body = (notice + _projection(projection, due, palette, everyday) + _charges(used, charges)
+    body = (notice + _projection(projection, due, palette, everyday, savable) + _charges(used, charges)
             + _months(months) + _recurring(items, palette) + _subscriptions(subscribed)
             + '<script src="/static/wait.js" defer></script>')
     return HTMLResponse(page("Budget", body, "/budget"), status_code=status)

@@ -14,7 +14,7 @@ from .. import advice, llm, service
 from ..money import parse_amount_auto
 from ..store import connect
 from .categories import Palette
-from .french import euros, month
+from .french import day, euros, month
 from .layout import page
 from . import advisor
 
@@ -52,6 +52,20 @@ def _figure(title: str, cents: int | None, note: str) -> str:
             f"<small>{note}</small></div>")
 
 
+def savable_card(s: advice.Situation) -> str:
+    """The estimate of what can be put into savings at the end of the month."""
+    found = s.savable_cents
+    if found is None:
+        return _figure("Épargne possible en fin de mois", None, "il faut un solde connu et un mois complet importé")
+    note = "solde estimé à cette date, dépenses courantes comprises, moins la marge"
+    if found < s.savings_cents:
+        note += (f". Il manque {euros(s.savings_cents - found)} pour épargner {euros(s.savings_cents)}"
+                 if s.savings_cents else f". Il manque {euros(-found)} pour garder la marge")
+    elif s.savings_cents:
+        note += f". L’épargne prévue de {euros(s.savings_cents)} est couverte"
+    return _figure(f"Épargne possible au {day(s.month_end.isoformat())}", max(found, 0), note)
+
+
 def _answers(s: advice.Situation, price: int | None, monthly: int | None) -> str:
     """What the code says of the purchase and the subscription asked about."""
     said = []
@@ -61,16 +75,18 @@ def _answers(s: advice.Situation, price: int | None, monthly: int | None) -> str
         found = advice.purchase(s, price)
         if found.now:
             said.append(f"Achat de {euros(price)} : possible maintenant, il resterait {euros(s.spare_cents - price)} "
-                        "au-delà de la marge.")
+                        "au-delà de la marge et de l’épargne prévue.")
         elif found.months is None:
             said.append(f"Achat de {euros(price)} : pas à ce rythme, un mois habituel ne laisse rien à mettre de côté.")
         else:
+            kept = f" dont {euros(s.savings_cents)} épargnés" if s.savings_cents else ""
             said.append(f"Achat de {euros(price)} : dans environ {found.months} mois, si chaque mois laisse "
-                        f"{euros(s.left_cents)}.")
+                        f"{euros(s.left_cents)}{kept}.")
     if monthly is not None and s.spare_cents is not None:
         after = advice.subscription(s, monthly)
         verdict = "il rentre" if after >= 0 else "il ne rentre pas"
-        said.append(f"Abonnement de {euros(monthly)} par mois : {verdict}, un mois habituel laisserait "
+        kept = " après l’épargne prévue" if s.savings_cents else ""
+        said.append(f"Abonnement de {euros(monthly)} par mois : {verdict}, un mois habituel laisserait{kept} "
                     f"{euros(after, plus=True)} (soit {euros(monthly * 12)} par an).")
     return "".join(f'<p class="notice" role="status">{line}</p>' for line in said)
 
@@ -175,9 +191,11 @@ def _page(
     cards = (
         '<div class="cards">'
         + _figure("Disponible aujourd’hui", s.spare_cents,
-                  "plus bas solde attendu sur 30 jours, dépenses courantes comprises, moins la marge")
+                  "plus bas solde attendu sur 30 jours, dépenses courantes comprises, moins la marge et l’épargne")
         + _figure("Reste d’un mois habituel", s.left_cents, "mois médian des derniers mois complets")
         + _figure("Marge de sécurité", s.margin_cents, '<a href="/profile">réglée dans Mon profil</a>')
+        + _figure("Épargne de fin de mois", s.savings_cents, '<a href="/profile">réglée dans Mon profil</a>')
+        + savable_card(s)
         + "</div>"
     )
     opinion = ""

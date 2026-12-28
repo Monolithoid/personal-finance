@@ -1,6 +1,7 @@
 import json
+from datetime import date
 
-from personal_finance import advice, llm
+from personal_finance import advice, budget, llm
 from personal_finance.store import connect
 
 from test_budget import HISTORY, load
@@ -17,6 +18,22 @@ def test_purchase_and_subscription(conn, tmp_path):
     assert advice.purchase(s, 100000).now
     assert advice.purchase(s, 300000).months == 2
     assert advice.subscription(s, 150000) == -4200
+
+
+def test_savings_are_kept_aside_like_the_margin(conn, tmp_path):
+    load(conn, tmp_path, HISTORY)
+    advice.set_margin(conn, 50000)
+    before = advice.situation(conn)
+    advice.set_savings(conn, 100000)
+    s = advice.situation(conn)
+    assert s.spare_cents == before.spare_cents - 100000
+    assert s.left_cents == before.left_cents and advice.subscription(s, 50000) == 145800 - 100000 - 50000
+    assert advice.purchase(s, 100000).months == 2  # 45 800 cents a month left for it
+    path = budget.balance_path(s.projection, sum(c.everyday_cents for c in s.charges))
+    assert s.month_end == date(2026, 4, 30)
+    assert s.savable_cents == path[(s.month_end - s.projection.as_of).days] - 50000
+    advice.set_savings(conn, 200000)
+    assert advice.purchase(advice.situation(conn), 300000).months is None
 
 
 class Fake:
@@ -79,6 +96,11 @@ def test_pages(client, data, tmp_path, monkeypatch):
     assert client.post("/profile/margin", data={"margin": "500,50"}, follow_redirects=False).status_code == 303
     assert advice.get_margin(conn) == 50050 and 'value="500,50"' in client.get("/profile").text
     assert client.post("/profile/margin", data={"margin": "beaucoup"}).status_code == 400
+    assert client.post("/profile/savings", data={"savings": "300"}, follow_redirects=False).status_code == 303
+    assert advice.get_savings(conn) == 30000 and 'value="300,00"' in client.get("/profile").text
+    assert client.post("/profile/savings", data={"savings": "beaucoup"}).status_code == 400
+    for path in ("/advice", "/budget"):
+        assert "Épargne possible au 30/04/2026" in client.get(path).text
     assert "possible maintenant" in client.post("/advice", data={"price": "10"}).text
     assert client.post("/advice", data={"price": "-1"}).status_code == 400
     form = {"category": ["Divers"], "was": [""], "target": ["25"], "save": "1"}
