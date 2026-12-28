@@ -155,6 +155,9 @@ The site is in French (code and documentation stay in English).
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
   operation with the same label; a later import never overwrites it.
+- **Install as an app**: the site declares a web app manifest, so a browser can install it (Chrome or
+  Edge: "Install"; iPhone or iPad: Share, then "Add to Home Screen"). HTTPS is required. Nothing is kept
+  for offline use: the app needs the server, like the site.
 - **Tutoriel**: shown once to every user on their first visit (the Conseiller IA, the pages, how to get the
   first OFX file from a bank), then available from the menu.
 - **Import** (on the Données page): first an OFX file (any bank; it also gives the balance of its accounts), then, if the
