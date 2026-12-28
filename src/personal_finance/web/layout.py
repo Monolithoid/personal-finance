@@ -47,6 +47,9 @@ def frame(content: str, title: str = "personal-finance") -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title>"
         '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">'
+        '<link rel="manifest" href="/static/app.webmanifest">'  # lets the site be installed as an app
+        '<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">'
+        '<meta name="theme-color" content="#0f1116">'
         '<link rel="stylesheet" href="/static/site.css">'
         f'<body>{STRIPE}<div class="wrap">{content}</div></body></html>'
     )
