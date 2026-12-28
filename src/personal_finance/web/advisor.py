@@ -10,7 +10,7 @@ from .running import PersonalLock
 RUNNING = PersonalLock()
 
 EXHAUSTED = ('Vos demandes au Conseiller IA sont épuisées pour ce mois-ci. '
-             '<a href="/profile#advisor">En demander plus</a>.')
+             '<a href="/settings#advisor">En demander plus</a>.')
 
 
 class Metered:
@@ -56,4 +56,4 @@ def reminder() -> str:
         return f'<p class="alert">{EXHAUSTED}</p>'
     plural = "s" if number > 1 else ""
     return (f'<p class="muted">Il vous reste {number} demande{plural} au Conseiller IA ce mois-ci. '
-            '<a href="/profile#advisor">En demander plus</a>.</p>')
+            '<a href="/settings#advisor">En demander plus</a>.</p>')

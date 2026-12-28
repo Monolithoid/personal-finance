@@ -331,3 +331,13 @@ def test_a_forged_choice_is_refused(client, data, choice):
     send(client, "x.ofx", ofx_bytes())
     tx = first_id(data, "STREAMING")
     assert client.post(f"/transactions/{tx}", data={"choice": choice}).status_code == 400
+
+
+def test_tabs_ask_one_question_each(client):
+    header = client.get("/").text.split("<header>")[1].split("</header>")[0]
+    names = ["Accueil", "Opérations", "À venir", "Évolution", "Conseils", "Vérifications", "Impôts", "Réglages"]
+    assert [header.index(f">{name}</a>") for name in names] == sorted(header.index(f">{name}</a>") for name in names)
+    for path in ("/history", "/settings"):
+        assert client.get(path).status_code == 200
+    for old, new in (("/data", "/settings"), ("/profile", "/settings#profile")):
+        assert client.get(old, follow_redirects=False).headers["location"] == new

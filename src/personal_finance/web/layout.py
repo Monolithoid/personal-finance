@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
+from contextlib import closing
 from html import escape
 from pathlib import Path
 
-from .. import guests, quota
-from ..store import is_owner
+from .. import checks, guests, quota
+from ..store import connect, is_owner
 
 # Changes with any static file: a browser must not dress a new page in an old stylesheet.
 VERSION = hashlib.sha256(
@@ -21,13 +23,24 @@ def _versioned(markup: str) -> str:
     return _STATIC.sub(rf'\1="\2?v={VERSION}"', markup)
 
 
-LINKS = (("/", "Comptes"), ("/transactions", "Opérations"), ("/budget", "Budget"), ("/advice", "Conseils"), ("/support", "Impôts"), ("/checks", "Vérifications"), ("/data", "Données"), ("/profile", "Mon profil"))
+LINKS = (("/", "Accueil"), ("/transactions", "Opérations"), ("/budget", "À venir"), ("/history", "Évolution"),
+         ("/advice", "Conseils"), ("/checks", "Vérifications"), ("/support", "Impôts"), ("/settings", "Réglages"))
 STRIPE = '<div class="stripe" aria-hidden="true">' + "<span></span>" * 7 + "</div>"
+
+
+def _to_check() -> int:
+    """Movements still to look at, told on their tab."""
+    try:
+        with closing(connect()) as conn:
+            return sum(f.verdict != checks.NORMAL for f in checks.findings(conn))
+    except (OSError, sqlite3.Error):
+        return 0  # a tab must not break a page
 
 
 def _nav(current: str) -> str:
     mark = ' aria-current="page"'
-    shown = LINKS
+    count = _to_check()
+    shown = tuple((path, f"{name} ({count})" if count and path == "/checks" else name) for path, name in LINKS)
     if is_owner():
         waiting = sum(quota.get(email).asked for email in guests.list_guests())
         shown += (("/admin", f"Administration ({waiting})" if waiting else "Administration"),)

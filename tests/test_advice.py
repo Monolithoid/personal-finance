@@ -90,17 +90,18 @@ def test_what_a_request_is_about_is_sent_in_detail(conn, tmp_path):
 
 def test_pages(client, data, tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
-    assert "inconnu" in client.get("/advice").text
+    assert "inconnu" not in client.get("/advice").text  # the figures are on the home page
     conn = connect(data / "finance.sqlite")
     load(conn, tmp_path, HISTORY)
     assert client.post("/profile/margin", data={"margin": "500,50"}, follow_redirects=False).status_code == 303
-    assert advice.get_margin(conn) == 50050 and 'value="500,50"' in client.get("/profile").text
+    assert advice.get_margin(conn) == 50050 and 'value="500,50"' in client.get("/settings").text
     assert client.post("/profile/margin", data={"margin": "beaucoup"}).status_code == 400
     assert client.post("/profile/savings", data={"savings": "300"}, follow_redirects=False).status_code == 303
-    assert advice.get_savings(conn) == 30000 and 'value="300,00"' in client.get("/profile").text
+    assert advice.get_savings(conn) == 30000 and 'value="300,00"' in client.get("/settings").text
     assert client.post("/profile/savings", data={"savings": "beaucoup"}).status_code == 400
-    for path in ("/advice", "/budget"):
-        assert "Épargne possible au 30/04/2026" in client.get(path).text
+    assert "Épargne possible au 30/04/2026" in client.get("/").text
+    for path in ("/advice", "/budget", "/history"):
+        assert "Épargne possible au" not in client.get(path).text  # each figure shows once
     assert "possible maintenant" in client.post("/advice", data={"price": "10"}).text
     assert client.post("/advice", data={"price": "-1"}).status_code == 400
     form = {"category": ["Divers"], "was": [""], "target": ["25"], "save": "1"}
@@ -115,7 +116,7 @@ def test_pages(client, data, tmp_path, monkeypatch):
     assert "Réponse &lt;inventée&gt;" in client.post("/advice/ask").text  # nothing asked
     sent = []
     monkeypatch.setattr(llm, "OpenAI", lambda: sent.append(Fake()) or sent[-1])
-    page = client.post("/advice/ask", data={"focus": "les <vacances>"}).text
+    page = client.post("/advice/ask", data={"instruction": "les <vacances>"}).text
     assert sent[-1].sent["owner_request"] == "les <vacances>"
     assert page.count("les &lt;vacances&gt;</textarea>") == 1  # refills its own box only
     text = client.post("/advice/ask", data={"instruction": "x"}).text

@@ -103,6 +103,8 @@ def test_page(client, data, tmp_path):
     assert "Aucun solde connu" in client.get("/budget").text
     load(connect(data / "finance.sqlite"), tmp_path, HISTORY)
     text = client.get("/budget").text
-    assert "Ce qui revient régulièrement" in text and "PRLV ABONNEMENT EXEMPLE" in text
-    assert "<th>Catégorie</th>" in text and "Divers</span>" in text and text.count("<tfoot><tr><td class=\"\">TOTAL") == 3
-    assert "Charges d’un mois habituel" in text and 'class="balance"' in text and 'class="timeline"' in text
+    assert "Prélèvements et revenus réguliers" in text and "PRLV ABONNEMENT EXEMPLE" in text
+    assert "<th>Catégorie</th>" in text and "Divers</span>" in text and text.count("<tfoot><tr><td class=\"\">TOTAL") == 2
+    assert 'class="balance"' in text and "Charges d’un mois habituel" not in text
+    history = client.get("/history").text
+    assert "Charges d’un mois habituel" in history and 'class="timeline"' in history

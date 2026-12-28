@@ -1,4 +1,4 @@
-"""The owner's pages: accounts, transactions, file import, export reminder.
+"""The operations page, and the export reminder.
 
 They are protected by the gate in app.py. Every value coming from the ledger or the
 request is escaped before it reaches the HTML.
@@ -18,13 +18,12 @@ from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import advice, categorize, guests, llm, quota, service
-from ..store import connect, guest_email, is_guest
-from .advice_page import amount, typed
+from .. import categorize, llm, service
+from ..store import connect
 from .categories import Palette
-from .french import day, euros, month
+from .french import day, euros
 from .layout import page
-from . import advisor, auth
+from . import advisor
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # years of one account fit; /tmp in the container is small
 PAGE_SIZE = 50
@@ -51,13 +50,13 @@ def reminder_days() -> int:
 def reminder(conn: sqlite3.Connection) -> str:
     age = service.days_since_import(conn)
     if age is None:
-        return '<p class="alert">Rien n’a encore été importé. <a href="/data#import">Importer un export</a>.</p>'
+        return '<p class="alert">Rien n’a encore été importé. <a href="/settings#import">Importer un export</a>.</p>'
     last = day(service.last_import_date(conn).isoformat())
     if age <= reminder_days():
         return f'<p class="muted">Dernier import : {last}.</p>'
     return (
         f'<p class="alert" role="alert"><strong>Export en retard.</strong> Dernier import il y a {age} jours, le {last}. '
-        'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/data#import">importez-les</a>. '
+        'Téléchargez de nouveaux exports auprès de votre banque, puis <a href="/settings#import">importez-les</a>. '
         '<a href="/export-reminder.ics">Ajouter un rappel mensuel à l’agenda</a>.</p>'
     )
 
@@ -246,7 +245,7 @@ def _list_page(
     pager = _pager(number, pages, total, link)
     run = _run_form(choices, selected, again, run_open)
     script = '<script src="/static/filters.js" defer></script><script src="/static/wait.js" defer></script>'
-    body = f"{notice}{run}{form}{pager}{table}{pager}{script}"
+    body = f"{notice}{form}{pager}{table}{pager}{run}{script}"
     return HTMLResponse(page("Opérations", body, "/transactions"), status_code=status)
 
 
@@ -423,159 +422,6 @@ PRIVACY = (
 )
 
 
-def _quota_panel() -> str:
-    """For a guest: what is left this month, and asking the owner for more."""
-    email = guest_email()
-    if not email or not llm.configured():
-        return ""
-    now = quota.get(email)
-    if now.remaining is None:
-        text, form = "Vos demandes au Conseiller IA ne sont pas limitées.", ""
-    else:
-        text = f"Demandes restantes ce mois-ci : <strong>{now.remaining}</strong> sur {now.limit + now.extra}."
-        form = ('<p class="notice" role="status">Votre demande est transmise à l’administrateur.</p>' if now.asked else
-                '<form method="post" action="/profile/more"><button>Demander plus de demandes</button></form>')
-    return f'<section class="panel stack" id="advisor"><h2>Conseiller IA</h2><p>{text}</p>{form}</section>'
-
-
-def _delete_panel() -> str:
-    """For a guest: leaving, with everything they stored here."""
-    email = guest_email()
-    if not email:
-        return ""
-    return (
-        '<details class="panel" id="delete"><summary class="danger">Supprimer mon compte et mes données</summary>'
-        '<form class="stack" method="post" action="/profile/delete">'
-        "<p>Efface définitivement de ce site vos opérations, catégories, objectifs, profil et réglages, "
-        "puis ferme votre accès. <strong>Aucun retour en arrière.</strong> Pour garder une copie, "
-        '<a href="/data#backup">téléchargez d’abord une sauvegarde</a>.</p>'
-        '<p class="muted">Ce qui a déjà été envoyé à OpenAI par le Conseiller IA n’est pas concerné.</p>'
-        f'<label>Pour confirmer, saisissez votre adresse ({escape(email)}) '
-        '<input name="confirm" autocomplete="off" required></label>'
-        '<button class="danger">Supprimer définitivement</button></form></details>'
-    )
-
-
-def _clear_panel() -> str:
-    """Forget the text of the profile (the account and the operations stay)."""
-    return (
-        '<details class="panel" id="clear"><summary class="danger">Supprimer mon profil</summary>'
-        '<form class="stack" method="post" action="/profile/clear">'
-        "<p>Efface le texte de votre profil. Vos comptes et vos opérations ne sont pas touchés.</p>"
-        '<label class="check danger"><input type="checkbox" name="sure" value="1" required> Oui, effacer mon profil</label>'
-        '<button class="danger">Supprimer mon profil</button></form></details>'
-    )
-
-
-def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
-    with closing(connect()) as conn:
-        margin = typed(advice.get_margin(conn))
-        savings = typed(advice.get_savings(conn))
-        if text is None:
-            text = service.get_profile(conn)
-    body = (
-        f"{notice}"
-        f"{PRIVACY if is_guest() else ''}{_quota_panel()}"
-        '<p class="alert">Rappel : ce profil est envoyé à OpenAI tel que vous l’écrivez (seuls les IBAN, numéros de carte '
-        "masqués et adresses e-mail sont remplacés). Évitez téléphone, adresse, noms complets et tout ce que vous "
-        "ne voulez pas transmettre.</p>"
-        '<form class="panel run" method="post" action="/profile">'
-        "<p>Décrivez ce qui aide à comprendre vos dépenses : foyer et enfants, voiture, magasins des courses, "
-        "logement, loisirs, abonnements, ou vos propres règles de classement.</p>"
-        '<p class="muted">Il est conservé dans votre base privée et joint à chaque demande d’avis.</p>'
-        f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
-        '<p><button class="primary">Enregistrer</button></p></form>'
-        '<section class="panel"><h2>Argent mis de côté</h2>'
-        '<form class="step" method="post" action="/profile/margin"><div class="what">'
-        "<strong>Marge de sécurité</strong><small>Les conseils la laissent toujours de côté sur vos comptes courants.</small></div>"
-        f'<div class="how"><input name="margin" inputmode="decimal" value="{margin}" aria-label="Marge de sécurité en euros"> €'
-        '<button class="primary">Enregistrer</button></div></form>'
-        '<form class="step" method="post" action="/profile/savings"><div class="what">'
-        "<strong>Épargne de fin de mois</strong><small>Ce que vous voulez mettre en épargne chaque fin de mois. "
-        "Un virement automatique déjà repéré dans le Budget est déjà compté : ne l’ajoutez pas ici.</small></div>"
-        f'<div class="how"><input name="savings" inputmode="decimal" value="{savings}" aria-label="Épargne de fin de mois en euros"> €'
-        '<button class="primary">Enregistrer</button></div></form></section>'
-        '<section class="panel"><h2>Tutoriel</h2><div class="step"><div class="what"><strong>Découvrir le site</strong>'
-        "<small>Le Conseiller IA, les pages du site et l’import, en deux minutes.</small></div>"
-        '<div class="how"><a class="pill" href="/?tutorial=1">Revoir le tutoriel</a></div></div></section>'
-        f"{_delete_panel()}{_clear_panel()}"
-    )
-    return HTMLResponse(page("Mon profil", body, "/profile"), status_code=status)
-
-
-@router.get("/profile", response_class=HTMLResponse)
-def profile_form(saved: str = "") -> HTMLResponse:
-    return _profile_page('<p class="notice" role="status">Profil enregistré.</p>' if saved else "")
-
-
-@router.post("/profile")
-def save_profile(profile: str = Form("")) -> Response:
-    with closing(connect()) as conn:
-        try:
-            service.set_profile(conn, profile)
-        except ValueError:  # what was typed is shown again, not lost
-            return _profile_page(
-                f'<p class="alert refused" role="alert">Profil non enregistré : {service.MAX_PROFILE} '
-                "caractères affichables au maximum.</p>", 400, profile
-            )
-    return RedirectResponse("/profile?saved=1", status_code=303)
-
-
-@router.post("/profile/clear")
-def clear_profile(sure: str = Form("")) -> Response:
-    if sure == "1":
-        with closing(connect()) as conn:
-            service.set_profile(conn, "")
-    return RedirectResponse("/profile?saved=1" if sure == "1" else "/profile", status_code=303)
-
-
-@router.post("/profile/more")
-def ask_for_more() -> Response:
-    email = guest_email()
-    if email:
-        try:
-            quota.ask_more(email)
-        except quota.UnreadableQuota:
-            return _profile_page('<p class="alert refused" role="alert">Demande non transmise : '
-                                 "prévenez l’administrateur.</p>", 500)
-    return RedirectResponse("/profile#advisor", status_code=303)
-
-
-@router.post("/profile/delete")
-def delete_account(confirm: str = Form("")) -> Response:
-    def refused(text: str, status: int = 400) -> HTMLResponse:
-        return _profile_page(f'<p class="alert refused" role="alert">Rien n’a été supprimé : {text}.</p>', status)
-
-    email = guest_email()
-    if not email:
-        return refused("le compte administrateur ne se supprime pas ici", 403)
-    if confirm.strip().lower() != email:
-        return refused("l’adresse saisie ne correspond pas")
-    if not advisor.RUNNING.acquire(blocking=False):  # an answer on its way would be written back
-        return refused("une demande au Conseiller IA est en cours, réessayez ensuite", 409)
-    try:
-        guests.delete_account(email)
-    except (OSError, ValueError):
-        return HTMLResponse(page("Mon profil", '<p class="alert refused" role="alert">La suppression a échoué, '
-                                 "peut-être en partie : prévenez l’administrateur.</p>", "/profile"), status_code=500)
-    finally:
-        advisor.RUNNING.release()
-    response = RedirectResponse("/signin?deleted=1", status_code=303)
-    auth.forget_session(response)
-    return response
-
-
-@router.post("/profile/margin")
-def save_margin(margin: str = Form("")) -> Response:
-    try:
-        cents = amount(margin[:30]) or 0
-    except ValueError:
-        return _profile_page('<p class="alert refused" role="alert">Marge non enregistrée : montant illisible.</p>', 400)
-    with closing(connect()) as conn:
-        advice.set_margin(conn, cents)
-    return RedirectResponse("/profile?saved=1", status_code=303)
-
-
 class _LayoutAdvisor:
     """The AI advisor, asked only when a CSV layout was never seen: within the quota."""
 
@@ -621,12 +467,3 @@ def export_reminder() -> Response:
     )
 
 
-@router.post("/profile/savings")
-def save_savings(savings: str = Form("")) -> Response:
-    try:
-        cents = amount(savings[:30]) or 0
-    except ValueError:
-        return _profile_page('<p class="alert refused" role="alert">Épargne non enregistrée : montant illisible.</p>', 400)
-    with closing(connect()) as conn:
-        advice.set_savings(conn, cents)
-    return RedirectResponse("/profile?saved=1", status_code=303)

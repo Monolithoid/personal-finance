@@ -81,6 +81,9 @@ def test_page(client, data, tmp_path, monkeypatch):
     load(conn, tmp_path, HISTORY)
     text = client.get("/checks").text
     assert "Doubles débits possibles" in text and "Conseiller IA non configuré" in text
+    count = sum(f.verdict != checks.NORMAL for f in checks.findings(conn))
+    assert f">Vérifications ({count})</a>" in client.get("/").text  # told on the tab
+    assert text.index("Doubles débits possibles") < text.index("<summary>Demander l’avis du Conseiller IA")
     key = checks.findings(conn)[0].key
     assert client.post("/checks", data={"normal": key}, follow_redirects=False).status_code == 303
     assert "Jugés normaux (1)" in client.get("/checks").text

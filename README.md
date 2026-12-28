@@ -75,52 +75,57 @@ delete its folder to erase its data. Nothing is encrypted: whoever runs the serv
 every ledger, so tell your guests. The AI advisor is open to everyone, on the same `LLM_API_KEY`
 (one bill; consider a spending limit at the provider). Each guest has 10 requests per calendar month
 (one click on an advisor button, counted once an answer arrives), shown beside the buttons and in
-**Mon profil**, where more can be asked. On **Administration** the owner adds requests for the month,
+**Réglages**, where more can be asked. On **Administration** the owner adds requests for the month,
 changes or lifts a guest's monthly limit (kept in `quota.json`). The owner has no limit.
 The same table follows the use of the site, one line per guest: day of the last access, requests this
 month and in total (counted since this table exists), and whether a file was imported (the only thing
 asked of their ledger).
-A guest can delete their account from **Mon profil**: their folder and counters are erased and their
+A guest can delete their account from **Réglages**: their folder and counters are erased and their
 address removed (copies made outside the site, by them or by the host, are not). The command line works on the owner's data.
 
 ## Pages
 
-The site is in French (code and documentation stay in English).
+The site is in French (code and documentation stay in English). Each tab answers one question, and a
+figure shows on one tab only.
 
-- **Comptes**: the total of the latest balances, what the deferred-debit card still owes and what
-  remains after it; one panel per account with its cards (last balance found in an export; for a card,
-  the total of its latest month); money in and spending by category over twelve months; the spending of
-  a chosen month by category (picked in a list or by clicking it in the chart), beside the
-  current targets of the advice page: what is left of each, or by how much it is passed (a click on a
-  category lists its operations of that month); the balance of each account at the end of each month (exported balances
-  only); renaming an account; deleting one, with its cards and operations, after a confirmation that
-  says what goes with it (it cannot be undone, save a backup first). Spending means every debit
-  except internal transfers; moves to savings count if present.
-- **Budget**: each recurring debit can be marked **administrative survival** (what cannot be cut). The
-  AI advisor can propose which ones on request (debits not yet examined, scrubbed, and your profile);
-  nothing counts until you save. Survival shows in red in the usual month and as a mark on each month of the year and on each category bar of the
-  month (a debit expected that month and not seen yet counts at its usual amount, even on an empty bar) on the accounts page. A subscriptions view lists, over the latest twelve months, what is filed
-  under a category or subcategory containing "abonnement". Also: operations (with their category, and a total line) that come back every month, quarter or year (at least three
-  occurrences, two for a yearly one, with a stable amount); card purchases not yet debited
-  (found from the last card statement line, otherwise said to be a guess); the current
-  accounts 30 days after their last exported balance, counting only the card and the recurring
-  operations, then also the everyday spending, with a chart of both; what a usual month costs per
-  category (monthly share of the recurring debits, plus the median month of the rest over the last
-  twelve complete months); money in, out and left for the last twelve complete months. Computed locally,
-  nothing is sent.
-- **Conseils** (a general review by the AI advisor needs no question, and takes an optional instruction): what could be spent today (lowest balance expected over 30 days, everyday spending
-  included, less a safety margin and a monthly savings amount, both set in "Mon profil"), what a usual
-  month leaves, and what could be put into savings at the end of the month of the latest balance (the
-  balance expected then, less the margin; also shown on the Budget page); whether a
-  purchase fits now or in how many months, and whether a subscription fits, computed locally. On
-  request, with an optional instruction, the AI advisor comments and proposes monthly targets for some
-  categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
-  recurring operations, and the operations of the complete months added up per label (the 150
-  heaviest; digits and references masked, names are not), your profile and the instruction. With a
-  question or an instruction, a first call sends the labels of the last 24 months and the category
-  names so that the AI advisor picks what it is about; for that, totals per week and per month computed
-  here and the latest 80 operations, dated, are sent as well. Targets are yours
-  to type, adopt or dismiss, and are compared with the latest month imported.
+- **Accueil** (where do I stand): the total of the latest balances; what could be spent today (lowest
+  balance expected over 30 days, everyday spending included, less the safety margin and the monthly
+  savings amount); what could be put into savings at the end of the month of the latest balance (the
+  balance expected then, less the margin); one panel per account with its cards (last balance found in
+  an export; for a card, the total of its latest month); the spending of a chosen month by category,
+  beside the targets set on Conseils: what is left of each, or by how much it is passed (a click on a
+  category lists its operations of that month).
+- **À venir** (what is coming): the current accounts 30 days after their last exported balance, counting
+  only the card and the recurring operations, then also the everyday spending, with a chart of both;
+  card purchases not yet debited (found from the last card statement line, otherwise said to be a
+  guess); the expected operations; what comes back every month, quarter or year (at least three
+  occurrences, two for a yearly one, with a stable amount). Each recurring debit can be marked
+  **administrative survival** (what cannot be cut); the AI advisor can propose which ones on request
+  (debits not yet examined, scrubbed, and your profile), and nothing counts until you save. A
+  subscriptions view lists, over the latest twelve months, what is filed under a category or subcategory
+  containing "abonnement". Computed locally, nothing is sent.
+- **Évolution** (is it getting better): money in and spending by category over twelve months (a click
+  on a month opens it on Accueil); money in, out and left for the last twelve complete months; what a
+  usual month costs per category (monthly share of the recurring debits, plus the median month of the
+  rest); the balance of each account at the end of each month (exported balances only). Survival shows
+  in red here and on the category bars of Accueil (a debit expected that month and not seen yet counts
+  at its usual amount). Spending means every debit except internal transfers; moves to savings count if
+  present.
+- **Conseils** (what to do): one box for a question, left empty for a general review; whether a purchase
+  fits now or in how many months, and whether a subscription fits, computed locally; monthly targets per
+  category. On request the AI advisor comments and proposes targets: it receives these figures (balance,
+  card owed, totals per month (named, up to twelve) and per category, recurring operations, and the
+  operations of the complete months added up per label (the 150 heaviest; digits and references masked,
+  names are not), your profile and the question. With a question, a first call sends the labels of the
+  last 24 months and the category names so that the AI advisor picks what it is about; for that, totals
+  per week and per month computed here and the latest 80 operations, dated, are sent as well. Targets
+  are yours to type, adopt or dismiss, and are compared with the latest month imported.
+- **Vérifications** (is something wrong): movements of the last 60 imported days of each account flagged by fixed
+  rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
+  usual one for that payee, a new payee (on a card, only for a large amount), a regular income more
+  than a week late. Each is marked "normal" or "to check" (the latter stays listed). On request, with
+  an optional instruction, the AI advisor gives an opinion: it receives the findings not marked normal
+  (scrubbed labels, amounts, gaps in days), the instruction and your profile, and marks nothing.
 - **Impôts**. Child support **received**: keep the credits that are support (suggested from their
   label or by the AI advisor, with the button of the page, or found by a search; it receives the year's
   credits not yet decided, dated and with digits masked, those already kept, your profile and the
@@ -144,15 +149,12 @@ The site is in French (code and documentation stay in English).
   7CD, actual work expenses 1AK): it receives the year's debits grouped by label (digits and references
   masked, the 600 largest), your profile, the instruction and the children's birth dates. You keep or
   dismiss the operations it points at; totals are what was paid, without rates, ceilings or aids.
-- **Vérifications**: movements of the last 60 imported days of each account flagged by fixed
-  rules: the same debit twice within two days, a regular fixed price raised, a debit far above the
-  usual one for that payee, a new payee (on a card, only for a large amount), a regular income more
-  than a week late. Each is marked "normal" or "to check" (the latter stays listed). On request, with
-  an optional instruction, the AI advisor gives an opinion: it receives the findings not marked normal
-  (scrubbed labels, amounts, gaps in days), the instruction and your profile, and marks nothing.
-- **Données** (one page): one table row per account (name and bank typed in place, delete; the bank is filled from the export when it says it), the import (below) and the backup. Backup: download the whole ledger as one SQLite file (**not encrypted**, bank
-  references included) and restore it later (12 MB at most; it replaces everything, the replaced
-  state being kept as `before-restore.sqlite` until the next restore).
+- **Réglages**: the import (below); one table row per account (name and bank typed in place, delete
+  after a confirmation that says what goes with it; the bank is filled from the export when it says
+  it); the safety margin and the monthly savings amount; your profile; the backup. Backup: download the
+  whole ledger as one SQLite file (**not encrypted**, bank references included) and restore it later
+  (12 MB at most; it replaces everything, the replaced state being kept as `before-restore.sqlite` until
+  the next restore).
 - **Opérations**: filter by account (its cards included), category (or none), dates or label;
   a filter applies as soon as it is chosen (the label search on Enter or when leaving the field).
   The category of an operation can be set by hand (new names allowed), optionally for every
@@ -161,11 +163,11 @@ The site is in French (code and documentation stay in English).
   Edge: "Install"; iPhone or iPad: Share, then "Add to Home Screen"). HTTPS is required. Nothing is kept
   for offline use: the app needs the server, like the site.
 - **Tutoriel**: shown once to every user on their first visit (the Conseiller IA, the pages, how to get the
-  first OFX file from a bank), then available from the menu.
-- **Import** (on the Données page): first an OFX file (any bank; it also gives the balance of its accounts), then, if the
+  first OFX file from a bank), then available from Réglages.
+- **Import** (on Réglages): first an OFX file (any bank; it also gives the balance of its accounts), then, if the
   bank's CSV export carries categories, that CSV (with its layout) to complete an account created
   from OFX (5 MB at most). A refused file changes nothing; the file and its name are not kept.
-- When the last import is too old, the accounts page says so and offers a monthly calendar
+- When the last import is too old, Accueil says so and offers a monthly calendar
   event (`.ics` file, nothing is sent anywhere).
 - Colours: the eight categories that cost the most over the whole ledger get one each, the
   others share "Autres"; the name is always written next to the colour.
@@ -191,7 +193,7 @@ counts as your choice, and setting a category by hand closes its proposal. Opera
 are skipped unless you ask to review them too: each earlier answer stays until a new one replaces
 it, and successive reviews take the oldest first. A decision taken on an outdated page is ignored.
 
-The owner can describe their life (children, car, usual shops…) on the **Mon profil**
+The owner can describe their life (children, car, usual shops…) on the **Réglages**
 page; it is kept in the private database and sent with every request.
 
 What is sent: your profile (IBANs, cards and e-mails masked, **the rest as written**, phone numbers
