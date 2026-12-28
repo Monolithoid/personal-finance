@@ -470,6 +470,7 @@ def _clear_panel() -> str:
 def _profile_page(notice: str = "", status: int = 200, text: str | None = None) -> HTMLResponse:
     with closing(connect()) as conn:
         margin = typed(advice.get_margin(conn))
+        savings = typed(advice.get_savings(conn))
         if text is None:
             text = service.get_profile(conn)
     body = (
@@ -484,10 +485,15 @@ def _profile_page(notice: str = "", status: int = 200, text: str | None = None) 
         '<p class="muted">Il est conservé dans votre base privée et joint à chaque demande d’avis.</p>'
         f'<label>Mon profil <textarea name="profile" rows="16" maxlength="{service.MAX_PROFILE}">\n{escape(text)}</textarea></label>'
         '<p><button class="primary">Enregistrer</button></p></form>'
-        '<section class="panel"><h2>Marge de sécurité</h2>'
+        '<section class="panel"><h2>Argent mis de côté</h2>'
         '<form class="step" method="post" action="/profile/margin"><div class="what">'
-        "<strong>Somme laissée de côté</strong><small>Les conseils la laissent toujours de côté sur vos comptes courants.</small></div>"
+        "<strong>Marge de sécurité</strong><small>Les conseils la laissent toujours de côté sur vos comptes courants.</small></div>"
         f'<div class="how"><input name="margin" inputmode="decimal" value="{margin}" aria-label="Marge de sécurité en euros"> €'
+        '<button class="primary">Enregistrer</button></div></form>'
+        '<form class="step" method="post" action="/profile/savings"><div class="what">'
+        "<strong>Épargne de fin de mois</strong><small>Ce que vous voulez mettre en épargne chaque fin de mois. "
+        "Un virement automatique déjà repéré dans le Budget est déjà compté : ne l’ajoutez pas ici.</small></div>"
+        f'<div class="how"><input name="savings" inputmode="decimal" value="{savings}" aria-label="Épargne de fin de mois en euros"> €'
         '<button class="primary">Enregistrer</button></div></form></section>'
         '<section class="panel"><h2>Tutoriel</h2><div class="step"><div class="what"><strong>Découvrir le site</strong>'
         "<small>Le Conseiller IA, les pages du site et l’import, en deux minutes.</small></div>"
@@ -613,3 +619,14 @@ def export_reminder() -> Response:
         media_type="text/calendar",
         headers={"Content-Disposition": 'attachment; filename="export-reminder.ics"'},
     )
+
+
+@router.post("/profile/savings")
+def save_savings(savings: str = Form("")) -> Response:
+    try:
+        cents = amount(savings[:30]) or 0
+    except ValueError:
+        return _profile_page('<p class="alert refused" role="alert">Épargne non enregistrée : montant illisible.</p>', 400)
+    with closing(connect()) as conn:
+        advice.set_savings(conn, cents)
+    return RedirectResponse("/profile?saved=1", status_code=303)

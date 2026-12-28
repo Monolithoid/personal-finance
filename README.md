@@ -109,7 +109,9 @@ The site is in French (code and documentation stay in English).
   twelve complete months); money in, out and left for the last twelve complete months. Computed locally,
   nothing is sent.
 - **Conseils** (a general review by the AI advisor needs no question, and takes an optional instruction): what could be spent today (lowest balance expected over 30 days, everyday spending
-  included, less a safety margin set in "Mon profil") and what a usual month leaves; whether a
+  included, less a safety margin and a monthly savings amount, both set in "Mon profil"), what a usual
+  month leaves, and what could be put into savings at the end of the month of the latest balance (the
+  balance expected then, less the margin; also shown on the Budget page); whether a
   purchase fits now or in how many months, and whether a subscription fits, computed locally. On
   request, with an optional instruction, the AI advisor comments and proposes monthly targets for some
   categories: it receives these figures (balance, card owed, totals per month (named, up to twelve) and per category,
